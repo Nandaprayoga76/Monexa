@@ -8,5 +8,11 @@
 .idea/
 
 .local/
-.jks
-.sql
+*.jks
+*.keystore
+*.sql
+*.dump
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
