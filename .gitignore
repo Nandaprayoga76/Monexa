@@ -1,0 +1,12 @@
+.env
+.env.*
+.venv*
+
+!.env.example
+
+.vscode/
+.idea/
+
+.local/
+.jks
+.sql
