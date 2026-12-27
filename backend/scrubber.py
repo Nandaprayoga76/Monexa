@@ -1,7 +1,7 @@
-"""Lightweight deterministic regex PII scrubber for Monexa (<1 ms, no Presidio).
+"""Penyaring PII deterministik berbasis regex (<1 ms, tanpa Presidio).
 
-Masks emails, Indonesian phone numbers (+62/628/08...), 10-19 digit account/NIK/card
-numbers, and the authenticated user's username in unstructured agent inputs.
+Menyamarkan email, nomor ponsel Indonesia (+62/628/08...), nomor rekening/NIK/kartu
+10-19 digit, dan username pengguna terautentikasi pada input teks bebas untuk agen AI.
 """
 
 from __future__ import annotations
@@ -10,20 +10,20 @@ import re
 
 EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 
-# Indonesian mobile numbers: +62 8..., 628..., or 08... with optional spaces/dashes/dots.
+# Nomor ponsel Indonesia: +62 8..., 628..., atau 08... dengan spasi/tanda hubung/titik opsional.
 ID_PHONE_RE = re.compile(
     r"(?<!\d)(?:\+62[\s.-]?|(?<!\+)62(?=\s*8)|0)8(?:[\s.-]?\d){7,13}(?!\d)"
 )
 
-# Candidate numeric sequences with optional spaces/dashes (filtered to 10-19 digits in callback).
-# Avoids matching Rupiah amounts like "Rp10.000.000.000" (dot-grouped currency isn't matched).
+# Kandidat deret angka dengan spasi/tanda hubung opsional (difilter ke 10-19 digit di callback).
+# Menghindari pencocokan nominal Rupiah berformat titik seperti "Rp10.000.000.000".
 ACCOUNT_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9])\d(?:[ -]?\d){9,22}(?![A-Za-z0-9])")
 
 
 def _mask_phone(match: re.Match[str]) -> str:
     text = match.group(0)
     digits = "".join(c for c in text if c.isdigit())
-    # +62/62 prefix adds 1 extra digit compared to leading 0 (national 08... is 10-14 digits).
+    # Awalan +62/62 menambah 1 digit dibanding awalan 0 (nomor nasional 08... panjangnya 10-14 digit).
     if digits.startswith("62"):
         valid = 11 <= len(digits) <= 15
     else:
@@ -42,11 +42,10 @@ def _mask_account(match: re.Match[str]) -> str:
 
 
 def scrub_text(text: str, username: str | None = None) -> str:
-    """Return `text` with PII placeholders substituted deterministically."""
     if not text:
         return text
 
-    # Order matters: email -> phone -> account/NIK/card -> username.
+    # Urutan penting: email -> nomor telepon -> rekening/NIK/kartu -> username.
     cleaned = EMAIL_RE.sub("[EMAIL]", text)
     cleaned = ID_PHONE_RE.sub(_mask_phone, cleaned)
     cleaned = ACCOUNT_CANDIDATE_RE.sub(_mask_account, cleaned)
@@ -68,7 +67,6 @@ def scrub_agent_inputs(
     user_constraint: str | None = None,
     username: str | None = None,
 ) -> tuple[str, str | None]:
-    """Scrub `goal_text` and optional `user_constraint` before calling the LLM."""
     scrubbed_goal = scrub_text(goal_text, username=username)
     scrubbed_constraint = (
         scrub_text(user_constraint, username=username) if user_constraint is not None else None
