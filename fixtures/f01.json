@@ -1,0 +1,164 @@
+{
+  "fixture_id": "F01",
+  "description": "Patokan resmi Monexa F01: saldo Rp500.000, cadangan Rp100.000, rencana beli Rp200.000 hari ini, sewa tetap Rp350.000 (H+1), honor tidak pasti Rp300.000 (H+2), horizon 14 hari.",
+  "today": "2026-12-27",
+  "horizon_days": 14,
+  "actual_balance_rp": 500000,
+  "reserve_rp": 100000,
+  "events": [
+    {
+      "id": "rent",
+      "kind": "bill",
+      "amount_rp": 350000,
+      "due_date": "2026-12-28",
+      "priority": 5,
+      "recurrence": "none"
+    },
+    {
+      "id": "honor",
+      "kind": "income_uncertain",
+      "amount_rp": 300000,
+      "due_date": "2026-12-29",
+      "priority": 3,
+      "recurrence": "none"
+    }
+  ],
+  "paths": {
+    "buy_200k_today": {
+      "label": "Beli Rp200.000 hari ini",
+      "purchase": {
+        "amount_rp": 200000,
+        "purchase_date": "2026-12-27"
+      },
+      "expected": {
+        "conservative": {
+          "day_balances": {
+            "0": 300000,
+            "1": -50000,
+            "2": -50000
+          },
+          "is_safe": false,
+          "first_breach_date": "2026-12-28",
+          "first_breach_balance_rp": -50000,
+          "max_shortfall_rp": 150000
+        },
+        "scheduled": {
+          "day_balances": {
+            "0": 300000,
+            "1": -50000,
+            "2": 250000
+          },
+          "is_safe": false,
+          "first_breach_date": "2026-12-28",
+          "first_breach_balance_rp": -50000,
+          "max_shortfall_rp": 150000
+        },
+        "delayed": {
+          "day_balances": {
+            "0": 300000,
+            "1": -50000,
+            "2": -50000,
+            "8": -50000,
+            "9": 250000
+          },
+          "is_safe": false,
+          "first_breach_date": "2026-12-28",
+          "first_breach_balance_rp": -50000,
+          "max_shortfall_rp": 150000
+        }
+      }
+    },
+    "wait_until_honor_received": {
+      "label": "Tunggu sampai honor diterima (bersyarat)",
+      "conditional_branches": {
+        "if_honor_arrives": {
+          "scenario": "scheduled",
+          "purchase": {
+            "amount_rp": 200000,
+            "purchase_date": "2026-12-29"
+          },
+          "expected": {
+            "day_balances": {
+              "0": 500000,
+              "1": 150000,
+              "2": 250000
+            },
+            "is_safe": true,
+            "first_breach_date": null,
+            "max_shortfall_rp": 0
+          }
+        },
+        "if_honor_not_received": {
+          "scenario": "conservative",
+          "purchase": null,
+          "expected": {
+            "day_balances": {
+              "0": 500000,
+              "1": 150000,
+              "2": 150000
+            },
+            "is_safe": true,
+            "first_breach_date": null,
+            "max_shortfall_rp": 0
+          }
+        }
+      }
+    },
+    "cap_50k_today": {
+      "label": "Batasi pembelian di Rp50.000 hari ini",
+      "purchase": {
+        "amount_rp": 50000,
+        "purchase_date": "2026-12-27"
+      },
+      "expected": {
+        "conservative": {
+          "day_balances": {
+            "0": 450000,
+            "1": 100000,
+            "2": 100000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        },
+        "scheduled": {
+          "day_balances": {
+            "0": 450000,
+            "1": 100000,
+            "2": 400000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        },
+        "delayed": {
+          "day_balances": {
+            "0": 450000,
+            "1": 100000,
+            "2": 100000,
+            "8": 100000,
+            "9": 400000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        }
+      }
+    }
+  },
+  "resolver": {
+    "purchase": {
+      "amount_rp": 200000,
+      "purchase_date": "2026-12-27"
+    },
+    "expected": {
+      "top_action_type": "cap",
+      "top_purchase_amount_rp": 50000,
+      "top_conservative_min_balance_rp": 100000,
+      "excluded_actions": ["keep", "delay_7"],
+      "baseline_actual_balance_rp": 500000,
+      "first_breach_date": "2026-12-28",
+      "max_shortfall_rp": 150000
+    }
+  }
+}

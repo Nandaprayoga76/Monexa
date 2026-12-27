@@ -1,0 +1,223 @@
+{
+  "fixture_id": "F02",
+  "description": "Skenario arus kas bulanan 30 hari (pekerja muda): saldo Rp1.500.000, cadangan Rp300.000, rencana beli Rp600.000 hari ini, mencakup seluruh 5 jenis agenda (bill, essential, goal, income_fixed, income_uncertain).",
+  "today": "2026-12-27",
+  "horizon_days": 30,
+  "actual_balance_rp": 1500000,
+  "reserve_rp": 300000,
+  "events": [
+    {
+      "id": "kost",
+      "kind": "bill",
+      "amount_rp": 750000,
+      "due_date": "2026-12-30",
+      "priority": 5,
+      "recurrence": "none"
+    },
+    {
+      "id": "tabungan_darurat",
+      "kind": "goal",
+      "amount_rp": 200000,
+      "due_date": "2026-12-31",
+      "priority": 2,
+      "recurrence": "none"
+    },
+    {
+      "id": "makan_harian",
+      "kind": "essential",
+      "amount_rp": 300000,
+      "due_date": "2027-01-01",
+      "priority": 5,
+      "recurrence": "none"
+    },
+    {
+      "id": "dana_hiburan",
+      "kind": "goal",
+      "amount_rp": 150000,
+      "due_date": "2027-01-02",
+      "priority": 1,
+      "recurrence": "none"
+    },
+    {
+      "id": "bonus_proyek",
+      "kind": "income_uncertain",
+      "amount_rp": 500000,
+      "due_date": "2027-01-04",
+      "priority": 3,
+      "recurrence": "none"
+    },
+    {
+      "id": "gaji_tetap",
+      "kind": "income_fixed",
+      "amount_rp": 2500000,
+      "due_date": "2027-01-06",
+      "priority": 5,
+      "recurrence": "none"
+    }
+  ],
+  "paths": {
+    "buy_600k_today": {
+      "label": "Beli Rp600.000 hari ini (tanpa penyesuaian)",
+      "purchase": {
+        "amount_rp": 600000,
+        "purchase_date": "2026-12-27"
+      },
+      "expected": {
+        "conservative": {
+          "day_balances": {
+            "0": 900000,
+            "3": 150000,
+            "4": -50000,
+            "5": -350000,
+            "6": -500000,
+            "8": -500000,
+            "10": 2000000,
+            "15": 2000000
+          },
+          "is_safe": false,
+          "first_breach_date": "2026-12-30",
+          "first_breach_balance_rp": 150000,
+          "max_shortfall_rp": 800000
+        },
+        "scheduled": {
+          "day_balances": {
+            "0": 900000,
+            "3": 150000,
+            "6": -500000,
+            "8": 0,
+            "10": 2500000,
+            "15": 2500000
+          },
+          "is_safe": false,
+          "first_breach_date": "2026-12-30",
+          "first_breach_balance_rp": 150000,
+          "max_shortfall_rp": 800000
+        },
+        "delayed": {
+          "day_balances": {
+            "0": 900000,
+            "3": 150000,
+            "6": -500000,
+            "8": -500000,
+            "10": 2000000,
+            "14": 2000000,
+            "15": 2500000
+          },
+          "is_safe": false,
+          "first_breach_date": "2026-12-30",
+          "first_breach_balance_rp": 150000,
+          "max_shortfall_rp": 800000
+        }
+      }
+    },
+    "cap_150k_and_defer_goals": {
+      "label": "Batasi pembelian Rp150.000 hari ini + tunda 2 tujuan fleksibel",
+      "purchase": {
+        "amount_rp": 150000,
+        "purchase_date": "2026-12-27"
+      },
+      "deferred_goal_ids": ["dana_hiburan", "tabungan_darurat"],
+      "expected": {
+        "conservative": {
+          "day_balances": {
+            "0": 1350000,
+            "3": 600000,
+            "5": 300000,
+            "6": 300000,
+            "10": 2800000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        },
+        "scheduled": {
+          "day_balances": {
+            "0": 1350000,
+            "5": 300000,
+            "8": 800000,
+            "10": 3300000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        },
+        "delayed": {
+          "day_balances": {
+            "0": 1350000,
+            "5": 300000,
+            "10": 2800000,
+            "15": 3300000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        }
+      }
+    },
+    "delay_14_after_salary_and_defer_goals": {
+      "label": "Tunda beli Rp600.000 ke H+14 (setelah gaji tetap) + tunda 2 tujuan fleksibel",
+      "purchase": {
+        "amount_rp": 600000,
+        "purchase_date": "2027-01-10"
+      },
+      "deferred_goal_ids": ["dana_hiburan", "tabungan_darurat"],
+      "expected": {
+        "conservative": {
+          "day_balances": {
+            "0": 1500000,
+            "3": 750000,
+            "5": 450000,
+            "10": 2950000,
+            "14": 2350000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        },
+        "scheduled": {
+          "day_balances": {
+            "0": 1500000,
+            "5": 450000,
+            "8": 950000,
+            "10": 3450000,
+            "14": 2850000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        },
+        "delayed": {
+          "day_balances": {
+            "0": 1500000,
+            "5": 450000,
+            "10": 2950000,
+            "14": 2350000,
+            "15": 2850000
+          },
+          "is_safe": true,
+          "first_breach_date": null,
+          "max_shortfall_rp": 0
+        }
+      }
+    }
+  },
+  "resolver": {
+    "purchase": {
+      "amount_rp": 600000,
+      "purchase_date": "2026-12-27"
+    },
+    "expected": {
+      "evaluated_combinations": 4,
+      "eligible_goal_ids": ["dana_hiburan", "tabungan_darurat"],
+      "top_action_type": "cap",
+      "top_purchase_amount_rp": 150000,
+      "top_deferred_goal_ids": ["dana_hiburan", "tabungan_darurat"],
+      "top_conservative_min_balance_rp": 300000,
+      "included_actions": ["cap", "delay_14"],
+      "excluded_actions": ["keep", "delay_7"],
+      "baseline_actual_balance_rp": 1500000,
+      "first_breach_date": "2026-12-30",
+      "max_shortfall_rp": 800000
+    }
+  }
+}

@@ -1,0 +1,162 @@
+{
+  "fixture_id": "EDGE_CASES",
+  "description": "Kumpulan kasus batas (edge cases) wajib untuk verifikasi engine.py Monexa.",
+  "cases": {
+    "exact_reserve_equal": {
+      "description": "Saldo akhir pas sama dengan cadangan minimum (== reserve_rp) harus dianggap aman, bukan konflik.",
+      "today": "2026-12-27",
+      "horizon_days": 14,
+      "actual_balance_rp": 500000,
+      "reserve_rp": 100000,
+      "events": [
+        {
+          "id": "rent",
+          "kind": "bill",
+          "amount_rp": 350000,
+          "due_date": "2026-12-28",
+          "priority": 5,
+          "recurrence": "none"
+        }
+      ],
+      "purchase": {
+        "amount_rp": 50000,
+        "purchase_date": "2026-12-27"
+      },
+      "expected": {
+        "conservative_min_balance_rp": 100000,
+        "is_safe": true,
+        "first_breach_date": null,
+        "max_shortfall_rp": 0,
+        "any_below_reserve": false
+      }
+    },
+    "overdue_obligations_and_excluded_incomes": {
+      "description": "Kewajiban jatuh tempo belum dibayar dibawa ke Hari H tepat 1x (termasuk recurring); kewajiban yang sudah dibayar & semua pemasukan jatuh tempo dikecualikan.",
+      "today": "2026-12-27",
+      "horizon_days": 14,
+      "actual_balance_rp": 500000,
+      "reserve_rp": 100000,
+      "events": [
+        {
+          "id": "late_bill",
+          "kind": "bill",
+          "amount_rp": 100000,
+          "due_date": "2026-12-24",
+          "priority": 5,
+          "recurrence": "none"
+        },
+        {
+          "id": "late_recurring_bill",
+          "kind": "bill",
+          "amount_rp": 25000,
+          "due_date": "2026-12-14",
+          "priority": 4,
+          "recurrence": "weekly"
+        },
+        {
+          "id": "already_paid_bill",
+          "kind": "bill",
+          "amount_rp": 200000,
+          "due_date": "2026-12-27",
+          "priority": 5,
+          "recurrence": "none",
+          "realized_tx_id": "tx-paid-001"
+        },
+        {
+          "id": "late_income_fixed",
+          "kind": "income_fixed",
+          "amount_rp": 500000,
+          "due_date": "2026-12-25",
+          "priority": 3,
+          "recurrence": "none"
+        },
+        {
+          "id": "late_income_uncertain",
+          "kind": "income_uncertain",
+          "amount_rp": 300000,
+          "due_date": "2026-12-26",
+          "priority": 3,
+          "recurrence": "none"
+        }
+      ],
+      "expected": {
+        "day_0_outflow_rp": 125000,
+        "day_0_end_balance_rp": 375000,
+        "day_1_outflow_rp": 25000,
+        "day_1_end_balance_rp": 350000,
+        "day_8_outflow_rp": 25000,
+        "day_8_end_balance_rp": 325000,
+        "total_income_all_scenarios_rp": 0
+      }
+    },
+    "zero_safe_options_shortfall": {
+      "description": "Saat tidak ada satu pun opsi aman (0 opsi aman), resolver mengembalikan options=[] serta tanggal pelanggaran & defisit maksimum secara presisi.",
+      "today": "2026-12-27",
+      "horizon_days": 14,
+      "actual_balance_rp": 500000,
+      "reserve_rp": 100000,
+      "events": [
+        {
+          "id": "heavy_rent",
+          "kind": "bill",
+          "amount_rp": 450000,
+          "due_date": "2026-12-28",
+          "priority": 5,
+          "recurrence": "none"
+        }
+      ],
+      "purchase": {
+        "amount_rp": 200000,
+        "purchase_date": "2026-12-27"
+      },
+      "allowed_actions": ["keep", "cap", "delay_7"],
+      "expected": {
+        "options_count": 0,
+        "first_breach_date": "2026-12-28",
+        "max_shortfall_rp": 250000
+      }
+    },
+    "eight_goal_deferral_256": {
+      "description": "Penundaan 8 tujuan fleksibel menghasilkan tepat 2^8 = 256 kombinasi; tujuan ke-9 berprioritas tinggi & tujuan berulang (recurring) tidak memperluas ruang pencarian.",
+      "today": "2026-12-27",
+      "horizon_days": 30,
+      "actual_balance_rp": 500000,
+      "reserve_rp": 100000,
+      "events": [
+        {"id": "g0", "kind": "goal", "amount_rp": 50000, "due_date": "2026-12-28", "priority": 1, "recurrence": "none"},
+        {"id": "g1", "kind": "goal", "amount_rp": 50000, "due_date": "2026-12-29", "priority": 4, "recurrence": "none"},
+        {"id": "g2", "kind": "goal", "amount_rp": 50000, "due_date": "2026-12-30", "priority": 4, "recurrence": "none"},
+        {"id": "g3", "kind": "goal", "amount_rp": 50000, "due_date": "2026-12-31", "priority": 4, "recurrence": "none"},
+        {"id": "g4", "kind": "goal", "amount_rp": 50000, "due_date": "2027-01-01", "priority": 4, "recurrence": "none"},
+        {"id": "g5", "kind": "goal", "amount_rp": 50000, "due_date": "2027-01-02", "priority": 4, "recurrence": "none"},
+        {"id": "g6", "kind": "goal", "amount_rp": 50000, "due_date": "2027-01-03", "priority": 4, "recurrence": "none"},
+        {"id": "g7", "kind": "goal", "amount_rp": 50000, "due_date": "2027-01-04", "priority": 4, "recurrence": "none"},
+        {"id": "g8", "kind": "goal", "amount_rp": 10000, "due_date": "2027-01-06", "priority": 5, "recurrence": "none"},
+        {"id": "g_rec", "kind": "goal", "amount_rp": 10000, "due_date": "2026-12-29", "priority": 1, "recurrence": "weekly"}
+      ],
+      "purchase": {
+        "amount_rp": 200000,
+        "purchase_date": "2026-12-27"
+      },
+      "allowed_actions": ["keep"],
+      "expected": {
+        "evaluated_combinations": 256,
+        "eligible_goal_count": 8,
+        "excluded_eligible_ids": ["g8", "g_rec"],
+        "top_action_type": "keep",
+        "top_deferred_count": 5,
+        "must_defer_id": "g0",
+        "top_conservative_min_balance_rp": 100000
+      }
+    },
+    "zero_reserve_boundary": {
+      "description": "Cadangan minimum Rp0: saldo akhir Rp0 tetap aman, saldo -Rp1 langsung melanggar dengan shortfall Rp1.",
+      "today": "2026-12-27",
+      "horizon_days": 14,
+      "actual_balance_rp": 100000,
+      "reserve_rp": 0,
+      "safe_bill_rp": 100000,
+      "breach_bill_rp": 100001
+    }
+  }
+}
