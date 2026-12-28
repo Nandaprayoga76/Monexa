@@ -57,6 +57,31 @@ if _demo_flag is None:
 else:
     ENABLE_DEMO_ENDPOINTS = _demo_flag.strip().lower() == "true"
 
+# Konfigurasi rantai failover LLM 4-tier server-side (kunci API tidak pernah dikirim ke klien).
+DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+DEEPSEEK_BASE_URL = (
+    os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").strip().rstrip("/")
+    or "https://api.deepseek.com/v1"
+)
+DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash").strip() or "deepseek-flash"
+
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_PRIMARY_MODEL = (
+    os.environ.get("GEMINI_PRIMARY_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+)
+GEMINI_SECONDARY_MODEL = (
+    os.environ.get("GEMINI_SECONDARY_MODEL", "gemini-3.1-flash").strip() or "gemini-3.1-flash"
+)
+
+LLM_TOTAL_BUDGET_SECONDS = float(os.environ.get("LLM_TOTAL_BUDGET_SECONDS", "20"))
+LLM_CIRCUIT_COOLDOWN_SECONDS = float(os.environ.get("LLM_CIRCUIT_COOLDOWN_SECONDS", "60"))
+LLM_DEEPSEEK_TIMEOUT_SECONDS = float(os.environ.get("LLM_DEEPSEEK_TIMEOUT_SECONDS", "7"))
+LLM_GEMINI_PRIMARY_TIMEOUT_SECONDS = float(os.environ.get("LLM_GEMINI_PRIMARY_TIMEOUT_SECONDS", "6"))
+LLM_GEMINI_SECONDARY_TIMEOUT_SECONDS = float(os.environ.get("LLM_GEMINI_SECONDARY_TIMEOUT_SECONDS", "5"))
+
+AGENT_MAX_TOOL_TURNS = int(os.environ.get("AGENT_MAX_TOOL_TURNS", "5"))
+AGENT_RUN_ASYNC = os.environ.get("AGENT_RUN_ASYNC", "true").strip().lower() == "true"
+
 def _resolve_security_secrets(
     is_production: bool,
     django_secret_key: str | None,

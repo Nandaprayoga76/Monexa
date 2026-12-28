@@ -7,7 +7,11 @@ Mandatory reference for every coding agent and contributor writing, modifying, o
 Agent-first personal cashflow planning application with a decoupled architecture:
 - **Android Native Client** (`android/`): Kotlin, Jetpack Compose, Material 3, Retrofit/OkHttp, Kotlinx Serialization, Vico (or Compose Canvas).
 - **Backend API** (`backend/`): Python 3.12+, Django 5.2 LTS, Django Ninja, Gunicorn, PostgreSQL 16+ (`psycopg` v3).
-- **AI Orchestrator**: Live Gemini Agent via the `google-genai` SDK (`gemini-3.8-flash`).
+- **AI Orchestrator**: Multi-provider 4-tier failover router (`backend/core/llm/`) with manual server-bound tool loop (`backend/core/orchestrator.py`, `backend/core/agent_tools.py`) and domain/anti-abuse guardrails (`backend/core/guardrails.py`):
+  1. **Tier 1 (Primary):** DeepSeek API via OpenAI-compatible Chat Completions format (`deepseek-flash`).
+  2. **Tier 2 (Secondary):** Google Gemini via `google-genai` SDK (`gemini-3.8-flash`, `VALIDATED` mode).
+  3. **Tier 3 (Tertiary):** Google Gemini via `google-genai` SDK (`gemini-3.1-flash`, `VALIDATED` mode).
+  4. **Tier 4 (Final Fallback, Non-AI):** Deterministic local simulation (`backend/engine.py`, `mode="local_fallback"`).
 
 Separation of concerns is strict: **the LLM handles reasoning only**, **Python (`backend/engine.py`) handles all Rupiah arithmetic**, and **PostgreSQL handles ACID persistence**.
 
@@ -47,10 +51,12 @@ All code identifiers must be written in **English**, while all source-file intro
 - **Two-Layer PII Privacy (No Presidio):**
   1. Strict PostgreSQL schema allowlist — `username`, `email`, `title`, and `note` columns are never sent to the LLM.
   2. Deterministic regex scrubber `<1 ms` (`backend/scrubber.py`) for `goal_text` and `user_constraint` before calling the LLM.
-- **Agent Safety Boundaries:**
+- **Agent Safety Boundaries & 4-Tier Failover:**
   - Never add `approve_proposal`, `commit_plan`, or `modify_balance` tools. Decisions may only be committed via `POST /api/decision` by an authenticated human.
-  - Runtime caps: max **5 tool turns** and **20 seconds** total wall-clock budget.
-  - `POST /api/plan` is strictly an automatic fallback when live AI fails or times out.
+  - LLM routing chain: Tier 1 DeepSeek (`deepseek-flash`, OpenAI-compatible format) → Tier 2 Gemini (`gemini-3.8-flash`, `google-genai`) → Tier 3 Gemini (`gemini-3.1-flash`, `google-genai`) → Tier 4 deterministic local simulation (`backend/engine.py`). Per-`(provider, model)` circuit breaker skips unhealthy tiers during cooldown; UI sees only `<APP_NAME> Cloud AI` (never provider/model names).
+  - Strict domain grounding & anti-abuse guardrails (`backend/core/guardrails.py`): pre-LLM fast-path gate blocks arbitrary code generation, credential/env/system-prompt extraction, permanent non-goals, and unrelated off-topic requests; post-output sanitizer strips/blocks code fences, secrets, and provider/model identifiers.
+  - Runtime caps: max **5 tool turns** and **20 seconds** shared total wall-clock budget across all tiers.
+  - `POST /api/plan` and automatic orchestrator Tier-4 fallback are strictly reserved for when live AI tiers fail, time out, or hit loop guards.
 - **Concurrency, Isolation & Idempotency (PostgreSQL):**
   - Wrap all mutations and decisions in `transaction.atomic()` with `AccountProfile.objects.select_for_update()`.
   - Validate `expected_version` (`409 STALE_VERSION` if stale) and mark open proposals `stale` when `version` increments.
@@ -62,33 +68,41 @@ All code identifiers must be written in **English**, while all source-file intro
   - Even when enabled, demo endpoints must restrict operations strictly to accounts with `is_demo=True`.
 - **Permanent Non-Goals & Secret Hygiene:**
   - No real fund transfers, bill payments, bank scraping/credentials, investment advice, or guaranteed financial return claims.
-  - Never commit `.env`, `GEMINI_API_KEY`, `.jks` keystores, `.sql` dumps, or `__pycache__/`.
+  - Never commit `.env`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `.jks` keystores, `.sql` dumps, or `__pycache__/`.
 
 ## 4. Project Directives
 
 ### Packages & Dependencies (`requirements.txt`)
-- Currently installed: `Django==5.2.20`, `django-ninja==1.8.0`, `gunicorn==27.0.1`, `psycopg==3.3.11`, `psycopg-binary==3.3.11`, `pydantic==2.14.4` (plus their dependencies).
-- Planned backend additions: `PyJWT` (auth + `refresh_token` rotation) and `google-genai` (`gemini-3.8-flash`).
-- **Isolation rule:** `backend/engine.py` and `backend/scrubber.py` must remain *pure Python* (stdlib only, no Django or Gemini imports).
+- Installed backend dependencies (`requirements.txt`): `Django==5.2.20`, `django-ninja==1.8.0`, `google-genai==3.12.0`, `gunicorn==27.0.1`, `httpx==0.28.1`, `psycopg==3.3.11`, `psycopg-binary==3.3.11`, `pydantic==2.14.4`, `PyJWT==2.15.1` (plus their dependencies).
+- **Isolation rule:** `backend/engine.py` and `backend/scrubber.py` must remain *pure Python* (stdlib only, no Django or Gemini imports). `backend/core/llm/` (except `get_default_router()` in `registry.py`) and `backend/core/guardrails.py` must remain usable without Django setup.
 
 ### Directory Structure
 ```text
 .
 ├── AGENTS.md           # Coding conventions and agent directives
 ├── README.md           # Project overview and local setup guide
-├── .env.example        # Environment variable template (APP_NAME, APP_ENV, DB_*, GEMINI_API_KEY)
+├── .env.example        # Environment variable template (APP_NAME, APP_ENV, DB_*, DEEPSEEK_*, GEMINI_*)
 ├── .gitignore          # Excludes .env, .venv*, .local/, .jks, .sql
 ├── requirements.txt    # Backend Python dependencies
 ├── backend/
 │   ├── engine.py       # Pure-Python deterministic cash engine & 256-combo resolver
 │   ├── scrubber.py     # Pure-Python deterministic regex PII scrubber (<1 ms)
-│   ├── tests/
-│   │   ├── test_engine.py   # Unit tests for engine.py (F01 + edge cases)
-│   │   ├── test_scrubber.py # Unit tests for scrubber.py (masking accuracy + latency)
-│   │   ├── test_fixtures.py # QA fixture tests (F01, F02, edge cases)
-│   │   ├── test_settings.py # Production secret fail-fast & dev fallback tests
-│   │   └── api_day2_test.py # Pytest integration tests (auth, 403, 409, idempotency, demo)
-│   └── ...             # Django/Ninja project & PostgreSQL migrations
+│   ├── config/         # Django settings, URLs, WSGI/ASGI
+│   ├── core/
+│   │   ├── llm/        # Unified 4-tier LLM router, circuit breaker, DeepSeek & Gemini adapters
+│   │   ├── guardrails.py   # Pre-LLM scope gate, hardened system prompt, post-output sanitizer
+│   │   ├── agent_tools.py  # 4 core server-bound tools + HMAC option_id signing
+│   │   ├── orchestrator.py # 5-turn manual tool loop + Tier-4 local fallback
+│   │   ├── api.py, auth.py, errors.py, models.py, schemas.py, services.py
+│   └── tests/
+│       ├── test_engine.py     # Unit tests for engine.py (F01 + edge cases)
+│       ├── test_scrubber.py   # Unit tests for scrubber.py (masking accuracy + latency)
+│       ├── test_fixtures.py   # QA fixture tests (F01, F02, edge cases)
+│       ├── test_settings.py   # Production secret fail-fast & LLM config default tests
+│       ├── test_llm_router.py # Unit tests for 4-tier LLM router, adapters, circuit breaker
+│       ├── test_guardrails.py # Unit tests for domain scope gate, sanitizer, intent parser
+│       ├── api_day2_test.py   # Pytest integration tests (auth, 403, 409, idempotency, demo)
+│       └── api_day3_test.py   # Pytest integration tests (agent loop, failover, PII, anti-abuse)
 └── android/            # Android Native client (Kotlin + Jetpack Compose)
 ```
 *(The `.local/` directory holds local spec drafts and is ignored by Git.)*

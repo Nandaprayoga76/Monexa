@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.http import HttpRequest
@@ -14,7 +16,11 @@ from core.auth import (
     rotate_refresh_token,
 )
 from core.errors import ApiError, register_exception_handlers
+from core.orchestrator import get_agent_run_detail, start_agent_run
 from core.schemas import (
+    AgentRunCreateIn,
+    AgentRunDetailOut,
+    AgentRunStartOut,
     DecisionIn,
     DecisionOut,
     DemoResetOut,
@@ -118,6 +124,16 @@ def decision_view(
 ) -> Status[dict[str, object]]:
     status_code, data = execute_decision(request.auth, payload, idempotency_key)
     return Status(status_code, data)
+
+
+@api.post("/agent/runs", response=AgentRunStartOut, auth=bearer_auth, tags=["agent"])
+def create_agent_run_view(request: HttpRequest, payload: AgentRunCreateIn) -> dict[str, object]:
+    return start_agent_run(request.auth, payload)
+
+
+@api.get("/agent/runs/{run_id}", response=AgentRunDetailOut, auth=bearer_auth, tags=["agent"])
+def get_agent_run_view(request: HttpRequest, run_id: UUID) -> dict[str, object]:
+    return get_agent_run_detail(request.auth, run_id)
 
 
 # Sesuai kebijakan produksi, endpoint /api/demo/* hanya didaftarkan bila diizinkan env.
