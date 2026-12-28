@@ -9,10 +9,22 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE_ROOT = BACKEND_DIR.parent
-ENV_FILE_PATH = WORKSPACE_ROOT / ".env"
+MIN_SECRET_KEY_BYTES = 32
+DEV_INSECURE_SECRET_FALLBACK = "dev-insecure-local-only-change-me-32b"
 
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
+
+
+def _resolve_env_file_path() -> Path | None:
+    raw_path = os.environ.get("DJANGO_ENV_FILE")
+    if raw_path is None:
+        return WORKSPACE_ROOT / ".env"
+    cleaned = raw_path.strip()
+    return Path(cleaned) if cleaned else None
+
+
+ENV_FILE_PATH = _resolve_env_file_path()
 
 
 def _load_env_file(path: Path) -> None:
@@ -31,20 +43,85 @@ def _load_env_file(path: Path) -> None:
             os.environ[key] = value
 
 
-_load_env_file(ENV_FILE_PATH)
+if ENV_FILE_PATH is not None:
+    _load_env_file(ENV_FILE_PATH)
 
 APP_NAME = os.environ.get("APP_NAME", "Monexa").strip() or "Monexa"
 APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
 
+# Kebijakan endpoint demo (/api/demo/* otomatis nonaktif di production kecuali diset true)
 _demo_flag = os.environ.get("ENABLE_DEMO_ENDPOINTS")
 if _demo_flag is None:
     ENABLE_DEMO_ENDPOINTS = not IS_PRODUCTION
 else:
     ENABLE_DEMO_ENDPOINTS = _demo_flag.strip().lower() == "true"
 
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "").strip() or "dev-insecure-change-me"
-JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "").strip() or SECRET_KEY
+# Konfigurasi orkestrator AI server-side (kunci API tidak pernah dikirim ke klien).
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+DEEPSEEK_BASE_URL = (
+    os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").strip().rstrip("/")
+    or "https://api.deepseek.com/v1"
+)
+DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat").strip() or "deepseek-chat"
+LLM_API_KEY = os.environ.get("LLM_API_KEY", "").strip()
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "").strip().rstrip("/")
+LLM_MODEL = os.environ.get("LLM_MODEL", "").strip()
+_provider_env = os.environ.get("LLM_PROVIDER", "").strip().lower()
+if _provider_env:
+    LLM_PROVIDER = _provider_env
+elif DEEPSEEK_API_KEY and not GEMINI_API_KEY:
+    LLM_PROVIDER = "deepseek"
+else:
+    LLM_PROVIDER = "gemini"
+AGENT_MAX_TOOL_TURNS = int(os.environ.get("AGENT_MAX_TOOL_TURNS", "5"))
+AGENT_TIMEOUT_SECONDS = float(os.environ.get("AGENT_TIMEOUT_SECONDS", "20"))
+AGENT_RUN_ASYNC = os.environ.get("AGENT_RUN_ASYNC", "true").strip().lower() == "true"
+
+def _resolve_security_secrets(
+    is_production: bool,
+    django_secret_key: str | None,
+    jwt_secret_key: str | None,
+) -> tuple[str, str]:
+    """Wajibkan DJANGO_SECRET_KEY dan JWT_SECRET_KEY >= 32 byte non-default saat APP_ENV=production."""
+    raw_django = (django_secret_key or "").strip()
+    raw_jwt = (jwt_secret_key or "").strip()
+
+    if is_production:
+        invalid: list[str] = []
+        if (
+            not raw_django
+            or raw_django == DEV_INSECURE_SECRET_FALLBACK
+            or len(raw_django.encode("utf-8")) < MIN_SECRET_KEY_BYTES
+        ):
+            invalid.append("DJANGO_SECRET_KEY")
+        if (
+            not raw_jwt
+            or raw_jwt == DEV_INSECURE_SECRET_FALLBACK
+            or len(raw_jwt.encode("utf-8")) < MIN_SECRET_KEY_BYTES
+        ):
+            invalid.append("JWT_SECRET_KEY")
+        if invalid:
+            joined = ", ".join(invalid)
+            raise RuntimeError(
+                f"Missing, too short (<{MIN_SECRET_KEY_BYTES} bytes), or insecure production "
+                f"secret(s): {joined}. Set strong random values (>= {MIN_SECRET_KEY_BYTES} bytes) "
+                "when APP_ENV=production."
+            )
+        return raw_django, raw_jwt
+
+    secret_key = raw_django or DEV_INSECURE_SECRET_FALLBACK
+    jwt_secret = raw_jwt or secret_key
+    return secret_key, jwt_secret
+
+
+SECRET_KEY, JWT_SECRET_KEY = _resolve_security_secrets(
+    is_production=IS_PRODUCTION,
+    django_secret_key=os.environ.get("DJANGO_SECRET_KEY"),
+    jwt_secret_key=os.environ.get("JWT_SECRET_KEY"),
+)
 JWT_ACCESS_TTL_MINUTES = int(os.environ.get("JWT_ACCESS_TTL_MINUTES", "30"))
 JWT_REFRESH_TTL_DAYS = int(os.environ.get("JWT_REFRESH_TTL_DAYS", "14"))
 

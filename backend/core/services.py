@@ -8,6 +8,7 @@ from hashlib import sha256
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count
 
@@ -314,6 +315,15 @@ def get_user_state(user: User, horizon_days: int = DEFAULT_HORIZON_DAYS) -> dict
     )
     watchdog_alert = _compute_watchdog_alert(today, events, baseline)
 
+    active_run = (
+        AgentRun.objects.filter(
+            user=user,
+            status__in=("queued", "running"),
+            state_version=profile.version,
+        )
+        .order_by("-created_at")
+        .first()
+    )
     pending_proposal = (
         Proposal.objects.filter(
             user=user,
@@ -324,6 +334,7 @@ def get_user_state(user: User, horizon_days: int = DEFAULT_HORIZON_DAYS) -> dict
         .order_by("-created_at")
         .first()
     )
+    pending_run_id = active_run.id if active_run else (pending_proposal.run_id if pending_proposal else None)
 
     return {
         "today": today,
@@ -336,7 +347,7 @@ def get_user_state(user: User, horizon_days: int = DEFAULT_HORIZON_DAYS) -> dict
         "agenda_events": [_serialize_event(ev) for ev in events],
         "saved_plans": [_serialize_saved_plan(plan) for plan in saved_plans],
         "baseline_projection": baseline.to_dict(),
-        "pending_run_id": pending_proposal.run_id if pending_proposal else None,
+        "pending_run_id": pending_run_id,
     }
 
 
@@ -580,7 +591,10 @@ def execute_fallback_plan(user: User, payload: PlanIn) -> dict[str, Any]:
                 ),
             },
         ]
-        notice = "AI service is temporarily unavailable — showing deterministic local simulation."
+        notice = (
+            f"{settings.APP_NAME} AI is temporarily unavailable — "
+            "showing deterministic local simulation."
+        )
         goal_text = f"Evaluate purchase {_format_rp(amount_rp)} on {payload.purchase_date.isoformat()} ({payload.horizon_days}d)"
 
         run = AgentRun.objects.create(

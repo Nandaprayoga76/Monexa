@@ -7,12 +7,13 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from django.test import Client
+from django.test import Client, override_settings
 
 import engine
 from core.models import (
     AccountProfile,
     AgendaEvent,
+    AgentRun,
     FeedbackLog,
     Proposal,
     SavedPlan,
@@ -440,3 +441,46 @@ def test_plan_no_safe_options_returns_422_and_openapi_docs(client: Client) -> No
         "/api/demo/reset-f01",
     ):
         assert expected_path in paths, f"Missing OpenAPI path: {expected_path}"
+
+
+@override_settings(ENABLE_DEMO_ENDPOINTS=False)
+def test_demo_reset_f01_returns_404_when_disabled_at_runtime(client: Client) -> None:
+    _make_user("demo_f01", is_demo=True)
+    _make_user("regular_user", is_demo=False)
+
+    demo_token = str(_login(client, "demo_f01")["access_token"])
+    regular_token = str(_login(client, "regular_user")["access_token"])
+
+    demo_resp = client.post("/api/demo/reset-f01", **_auth_headers(demo_token))
+    assert demo_resp.status_code == 404
+    assert demo_resp.json()["code"] == "NOT_FOUND"
+
+    regular_resp = client.post("/api/demo/reset-f01", **_auth_headers(regular_token))
+    assert regular_resp.status_code == 404
+    assert regular_resp.json()["code"] == "NOT_FOUND"
+
+
+@override_settings(APP_NAME="KasKu")
+def test_fallback_plan_notice_uses_app_name(client: Client) -> None:
+    _make_user("demo_f01", is_demo=True)
+    token = str(_login(client, "demo_f01")["access_token"])
+    client.post("/api/demo/reset-f01", **_auth_headers(token))
+
+    resp = client.post(
+        "/api/plan",
+        data=json.dumps(
+            {
+                "amount_rp": 200_000,
+                "purchase_date": engine.today_jakarta().isoformat(),
+                "horizon_days": 14,
+                "expected_version": 1,
+            }
+        ),
+        content_type="application/json",
+        **_auth_headers(token),
+    )
+    assert resp.status_code == 200, resp.content
+    plan = resp.json()
+    expected_notice = "KasKu AI is temporarily unavailable — showing deterministic local simulation."
+    assert plan["notice"] == expected_notice
+    assert AgentRun.objects.get(id=plan["run_id"]).assistant_message == expected_notice

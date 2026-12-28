@@ -201,3 +201,50 @@ class DecisionOut(BaseModel):
     target_date: date | None = None
     deferred_goals: list[str] = Field(default_factory=list)
     message: str
+
+
+class AgentRunCreateIn(BaseModel):
+    goal_text: str = Field(min_length=1, max_length=2000)
+    llm_consent: bool
+    expected_version: StrictIntField
+    parent_run_id: UUID | None = None
+    user_constraint: str | None = Field(default=None, max_length=1000)
+    horizon_days: StrictIntField = 14
+    purchase_amount_rp: StrictIntField | None = None
+    purchase_date: date | None = None
+
+
+class AgentRunStartOut(BaseModel):
+    id: UUID
+    run_id: UUID
+    parent_run_id: UUID | None
+    state_version: int
+    mode: str
+    status: str
+    created_at: datetime
+
+
+class ProposalOut(BaseModel):
+    id: UUID
+    run_id: UUID
+    state_version: int
+    status: str
+    expires_at: datetime
+    options: list[dict[str, Any]]
+
+
+class AgentRunDetailOut(BaseModel):
+    id: UUID
+    run_id: UUID
+    parent_run_id: UUID | None
+    state_version: int
+    goal_text: str
+    user_constraint: str | None
+    mode: str
+    status: str
+    trace_json: list[dict[str, Any]]
+    chart_json: dict[str, Any]
+    assistant_message: str
+    latency_ms: int
+    created_at: datetime
+    proposal: ProposalOut | None = None
