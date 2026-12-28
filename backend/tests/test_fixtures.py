@@ -15,7 +15,7 @@ from engine import (
     resolve_conflicts,
 )
 
-FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
+FIXTURES_DIR = Path(__file__).resolve().parent.parent.parent / "fixtures"
 
 
 def _load_fixture(name: str) -> dict:

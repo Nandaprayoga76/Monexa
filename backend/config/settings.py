@@ -57,29 +57,6 @@ if _demo_flag is None:
 else:
     ENABLE_DEMO_ENDPOINTS = _demo_flag.strip().lower() == "true"
 
-# Konfigurasi orkestrator AI server-side (kunci API tidak pernah dikirim ke klien).
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-DEEPSEEK_BASE_URL = (
-    os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").strip().rstrip("/")
-    or "https://api.deepseek.com/v1"
-)
-DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat").strip() or "deepseek-chat"
-LLM_API_KEY = os.environ.get("LLM_API_KEY", "").strip()
-LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "").strip().rstrip("/")
-LLM_MODEL = os.environ.get("LLM_MODEL", "").strip()
-_provider_env = os.environ.get("LLM_PROVIDER", "").strip().lower()
-if _provider_env:
-    LLM_PROVIDER = _provider_env
-elif DEEPSEEK_API_KEY and not GEMINI_API_KEY:
-    LLM_PROVIDER = "deepseek"
-else:
-    LLM_PROVIDER = "gemini"
-AGENT_MAX_TOOL_TURNS = int(os.environ.get("AGENT_MAX_TOOL_TURNS", "5"))
-AGENT_TIMEOUT_SECONDS = float(os.environ.get("AGENT_TIMEOUT_SECONDS", "20"))
-AGENT_RUN_ASYNC = os.environ.get("AGENT_RUN_ASYNC", "true").strip().lower() == "true"
-
 def _resolve_security_secrets(
     is_production: bool,
     django_secret_key: str | None,

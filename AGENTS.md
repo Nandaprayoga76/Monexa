@@ -82,9 +82,13 @@ All code identifiers must be written in **English**, while all source-file intro
 ├── backend/
 │   ├── engine.py       # Pure-Python deterministic cash engine & 256-combo resolver
 │   ├── scrubber.py     # Pure-Python deterministic regex PII scrubber (<1 ms)
-│   ├── test_engine.py  # Unit tests for engine.py (F01 + edge cases)
-│   ├── test_scrubber.py# Unit tests for scrubber.py (masking accuracy + latency)
-│   └── ...             # Django/Ninja project & PostgreSQL migrations (branch postgresql-migration)
+│   ├── tests/
+│   │   ├── test_engine.py   # Unit tests for engine.py (F01 + edge cases)
+│   │   ├── test_scrubber.py # Unit tests for scrubber.py (masking accuracy + latency)
+│   │   ├── test_fixtures.py # QA fixture tests (F01, F02, edge cases)
+│   │   ├── test_settings.py # Production secret fail-fast & dev fallback tests
+│   │   └── api_day2_test.py # Pytest integration tests (auth, 403, 409, idempotency, demo)
+│   └── ...             # Django/Ninja project & PostgreSQL migrations
 └── android/            # Android Native client (Kotlin + Jetpack Compose)
 ```
 *(The `.local/` directory holds local spec drafts and is ignored by Git.)*

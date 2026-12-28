@@ -315,15 +315,6 @@ def get_user_state(user: User, horizon_days: int = DEFAULT_HORIZON_DAYS) -> dict
     )
     watchdog_alert = _compute_watchdog_alert(today, events, baseline)
 
-    active_run = (
-        AgentRun.objects.filter(
-            user=user,
-            status__in=("queued", "running"),
-            state_version=profile.version,
-        )
-        .order_by("-created_at")
-        .first()
-    )
     pending_proposal = (
         Proposal.objects.filter(
             user=user,
@@ -334,7 +325,6 @@ def get_user_state(user: User, horizon_days: int = DEFAULT_HORIZON_DAYS) -> dict
         .order_by("-created_at")
         .first()
     )
-    pending_run_id = active_run.id if active_run else (pending_proposal.run_id if pending_proposal else None)
 
     return {
         "today": today,
@@ -347,7 +337,7 @@ def get_user_state(user: User, horizon_days: int = DEFAULT_HORIZON_DAYS) -> dict
         "agenda_events": [_serialize_event(ev) for ev in events],
         "saved_plans": [_serialize_saved_plan(plan) for plan in saved_plans],
         "baseline_projection": baseline.to_dict(),
-        "pending_run_id": pending_run_id,
+        "pending_run_id": pending_proposal.run_id if pending_proposal else None,
     }
 
 

@@ -8,7 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 
-BACKEND_DIR = Path(__file__).resolve().parent
+BACKEND_DIR = Path(__file__).resolve().parent.parent
 STRIPPED_ENV_KEYS: tuple[str, ...] = (
     "APP_ENV",
     "APP_NAME",
