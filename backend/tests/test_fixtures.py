@@ -1,4 +1,4 @@
-"""Fixture-driven QA verification suite for F01 and edge cases."""
+"""Pengujian QA berbasis fixture untuk F01, F02, dan kasus batas."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from engine import (
     resolve_conflicts,
 )
 
-FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
+FIXTURES_DIR = Path(__file__).resolve().parent.parent.parent / "fixtures"
 
 
 def _load_fixture(name: str) -> dict:
@@ -137,7 +137,7 @@ class F01FixtureTests(unittest.TestCase):
             horizon_days=self.f01["horizon_days"],
             purchase=purchase,
         )
-        # Deterministic output across identical runs
+        # Hasil harus deterministik untuk input yang identik.
         self.assertEqual(res1.to_dict(), res2.to_dict())
 
         self.assertGreaterEqual(len(res1.options), 1)

@@ -1,10 +1,10 @@
-"""Deterministic financial engine for Monexa.
+"""Mesin keuangan deterministik (pure Python, tanpa dependensi Django atau Gemini).
 
-Framework-agnostic pure Python module (zero Django or Gemini dependencies):
-- Integer Rupiah arithmetic (matching PostgreSQL BIGINT).
-- Business dates in YYYY-MM-DD (Asia/Jakarta, UTC+7, no DST); UTC timestamps.
-- 3-scenario Digital Twin daily projection (conservative, scheduled, delayed).
-- Up to 2^8 = 256 goal-deferral conflict resolver and adaptive ranker.
+Cakupan utama:
+- Aritmetika Rupiah berbasis bilangan bulat (selaras dengan PostgreSQL BIGINT).
+- Tanggal bisnis dalam format YYYY-MM-DD (Asia/Jakarta, UTC+7, tanpa DST) dan cap waktu UTC.
+- Proyeksi harian Digital Twin 3 skenario (conservative, scheduled, delayed).
+- Penyelesai konflik penundaan target hingga 2^8 = 256 kombinasi beserta perankingan adaptif.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ PURCHASE_ACTIONS: tuple[ActionType, ...] = ("keep", "cap", "delay_7", "delay_14"
 
 
 def _require_int(value: int, field: str, *, min_value: int | None = None, max_value: int | None = None) -> int:
-    # bool subclasses int in Python; reject it explicitly at the boundary.
+    # bool adalah subclass int di Python; tolak secara eksplisit di batas validasi.
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{field} must be an integer Rupiah/number value, got {type(value).__name__}")
     if min_value is not None and value < min_value:
@@ -48,17 +48,14 @@ def _require_int(value: int, field: str, *, min_value: int | None = None, max_va
 
 
 def today_jakarta() -> date:
-    """Return the current business date in Asia/Jakarta (WIB)."""
     return datetime.now(JAKARTA_TZ).date()
 
 
 def utc_now() -> datetime:
-    """Return the current audit timestamp in UTC."""
     return datetime.now(timezone.utc)
 
 
 def parse_date(value: str | date) -> date:
-    """Parse a YYYY-MM-DD business date string (or pass through a date)."""
     if isinstance(value, datetime):
         return value.astimezone(JAKARTA_TZ).date() if value.tzinfo else value.date()
     if isinstance(value, date):
@@ -76,7 +73,7 @@ def _add_months(d: date, months: int) -> date:
 
 @dataclass(frozen=True)
 class Transaction:
-    """A realized cash transaction affecting actual balance."""
+    """Transaksi kas yang sudah terealisasi dan memengaruhi saldo aktual."""
 
     tx_type: TxType
     amount_rp: int
@@ -90,7 +87,7 @@ class Transaction:
 
 @dataclass(frozen=True)
 class AgendaEvent:
-    """A scheduled future or overdue item; never alters actual balance."""
+    """Agenda masa depan atau tertunggak; tidak pernah mengubah saldo aktual."""
 
     id: str
     kind: EventKind
@@ -111,7 +108,7 @@ class AgendaEvent:
 
 @dataclass(frozen=True)
 class PurchaseCandidate:
-    """A hypothetical purchase being evaluated by the Digital Twin."""
+    """Kandidat pembelian hipotetis yang dievaluasi oleh Digital Twin."""
 
     amount_rp: int
     purchase_date: date
@@ -242,7 +239,7 @@ class ResolutionResult:
 
 
 def calculate_actual_balance(opening_rp: int, transactions: Iterable[Transaction]) -> int:
-    """Compute realized cash balance: opening + realized incomes - realized expenses."""
+    """Hitung saldo kas terealisasi: opening + pemasukan terealisasi - pengeluaran terealisasi."""
     balance = _require_int(opening_rp, "opening_rp")
     for tx in transactions:
         if tx.tx_type == "income":
@@ -259,7 +256,7 @@ def _event_day_indices(
     scenario: ScenarioName,
     deferred_ids: frozenset[str],
 ) -> list[int]:
-    """Return 0-based day indices within [0, horizon_days - 1] where event hits."""
+    """Kembalikan indeks hari berbasis 0 dalam [0, horizon_days - 1] saat agenda jatuh tempo."""
     if event.realized_tx_id is not None:
         return []
 
@@ -267,13 +264,13 @@ def _event_day_indices(
     is_income = event.kind in INCOME_KINDS
 
     if event.kind == "goal" and event.id in deferred_ids:
-        # Deferred flexible goals move to horizon + 1 (outside [today, end_date]).
+        # Target fleksibel yang ditunda digeser ke horizon + 1 (di luar [today, end_date]).
         return []
 
     if event.kind == "income_uncertain":
         if scenario == "conservative":
             return []
-        # Overdue unreceived income is never counted as cash.
+        # Pemasukan tertunggak yang belum diterima tidak pernah dihitung sebagai kas.
         if event.due_date < today:
             return []
         base_shift = timedelta(days=DELAYED_INCOME_DAYS) if scenario == "delayed" else timedelta(0)
@@ -287,14 +284,14 @@ def _event_day_indices(
             if effective < today or effective > end_date:
                 return []
             return [(effective - today).days]
-        # Unpaid obligation: overdue carries forward onto day H exactly once.
+        # Kewajiban belum lunas yang lewat jatuh tempo digeser ke hari H tepat sekali.
         if effective < today:
             return [0]
         if effective <= end_date:
             return [(effective - today).days]
         return []
 
-    # Recurring occurrences (weekly / monthly / daily).
+    # Agenda berulang (harian / mingguan / bulanan).
     indices: list[int] = []
     if is_income:
         step = 0
@@ -307,8 +304,8 @@ def _event_day_indices(
             step += 1
         return indices
 
-    # Recurring obligation: at most one overdue unpaid occurrence carried to day H,
-    # plus each scheduled occurrence strictly within (today, end_date].
+    # Kewajiban berulang: maksimal satu kejadian tertunggak digeser ke hari H,
+    # ditambah tiap kejadian terjadwal dalam rentang [today, end_date].
     has_overdue = False
     step = 0
     while True:
@@ -419,7 +416,7 @@ def project_digital_twin(
     purchase: PurchaseCandidate | None = None,
     deferred_goal_ids: Iterable[str] = (),
 ) -> DigitalTwinResult:
-    """Project end-of-day balances across Conservative, Scheduled, and Delayed (+7d)."""
+    """Proyeksikan saldo akhir hari untuk skenario conservative, scheduled, dan delayed (+7 hari)."""
     actual_balance_rp = _require_int(actual_balance_rp, "actual_balance_rp")
     reserve_rp = _require_int(reserve_rp, "reserve_rp", min_value=0)
     horizon_days = _require_int(horizon_days, "horizon_days")
@@ -469,7 +466,7 @@ def _safe_headroom(
     outflows: list[int],
     purchase_idx: int,
 ) -> int:
-    """Largest purchase amount at purchase_idx keeping conservative balance >= reserve_rp."""
+    """Batas pembelian terbesar pada purchase_idx agar saldo conservative tetap >= reserve_rp."""
     horizon_days = len(incomes)
     if purchase_idx < 0 or purchase_idx >= horizon_days:
         return -1
@@ -486,7 +483,7 @@ def _safe_headroom(
             if min_post is None or balance < min_post:
                 min_post = balance
 
-    # If days before the purchase already breach reserve, capping the purchase cannot save them.
+    # Jika hari sebelum pembelian sudah menembus reserve, membatasi pembelian tidak membantu.
     if purchase_idx > 0 and min_pre < reserve_rp:
         return -1
     assert min_post is not None
@@ -549,11 +546,11 @@ def resolve_conflicts(
     allowed_actions: Iterable[ActionType] | None = None,
     max_options: int = MAX_RETURNED_OPTIONS,
 ) -> ResolutionResult:
-    """Search up to 2^8 goal-deferral combinations crossed with purchase actions.
+    """Evaluasi hingga 2^8 kombinasi penundaan target yang disilangkan dengan aksi pembelian.
 
-    Only candidates that satisfy balance >= reserve_rp across every day of the
-    Conservative scenario survive. Returns at most `max_options` (default 3)
-    ranked options, or 0 options when no safe option exists.
+    Hanya kandidat dengan saldo >= reserve_rp di seluruh hari skenario conservative
+    yang lolos. Mengembalikan maksimal `max_options` (bawaan 3) opsi terurut, atau 0 opsi
+    jika tidak ada opsi aman.
     """
     baseline = project_digital_twin(
         actual_balance_rp=actual_balance_rp,
@@ -571,7 +568,7 @@ def resolve_conflicts(
         if action not in PURCHASE_ACTIONS:
             raise ValueError(f"Invalid action_type: {action!r}")
 
-    # Up to 8 non-recurring, unpaid flexible goals affecting the current horizon.
+    # Maksimal 8 target fleksibel non-berulang yang belum terealisasi dalam horizon.
     eligible = [
         ev
         for ev in event_tuple
@@ -580,12 +577,12 @@ def resolve_conflicts(
         and (ev.recurrence or "none").lower() == "none"
         and ev.due_date <= end_date
     ]
-    # If more than 8 exist, pick the lowest-priority (most flexible) goals first.
+    # Jika lebih dari 8, pilih target dengan prioritas terendah (paling fleksibel) lebih dulu.
     eligible.sort(key=lambda g: (g.priority, g.due_date, -g.amount_rp, g.id))
     eligible = eligible[:MAX_FLEXIBLE_GOALS]
     eligible_ids = tuple(g.id for g in eligible)
 
-    # Precompute base scenario buckets (no goals deferred) and each eligible goal's day index.
+    # Hitung awal bucket skenario dasar (tanpa penundaan) dan indeks hari tiap target kandidat.
     base_buckets: dict[ScenarioName, tuple[list[int], list[int]]] = {
         name: _build_scenario_buckets(event_tuple, today, horizon_days, name)
         for name in SCENARIO_NAMES
@@ -601,7 +598,7 @@ def resolve_conflicts(
     for subset_size in range(len(eligible) + 1):
         for deferred_goals in combinations(eligible, subset_size):
             evaluated_combinations += 1
-            # Copy conservative outflows minus the deferred goals' contributions.
+            # Salin arus keluar conservative lalu kurangi kontribusi target yang ditunda.
             cons_inc, cons_out = base_buckets["conservative"]
             if deferred_goals:
                 cons_out = cons_out.copy()
@@ -658,7 +655,7 @@ def resolve_conflicts(
 
     raw_survivors.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
 
-    # Recompute full 3-scenario projections only for the winning top options.
+    # Hitung ulang proyeksi penuh 3 skenario hanya untuk opsi teratas yang lolos.
     options: list[ResolutionOption] = []
     for score, _neg_min, _n_def, opt_id, action, cand_amt, cand_date, deferred_goals in raw_survivors[:max_options]:
         deferred_ids = tuple(sorted(g.id for g in deferred_goals))

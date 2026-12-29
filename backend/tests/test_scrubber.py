@@ -1,4 +1,4 @@
-"""Unit tests for the deterministic PII scrubber (masking accuracy + <1 ms latency)."""
+"""Pengujian unit untuk penyaring PII deterministik (akurasi penyamaran + latensi <1 ms)."""
 
 from __future__ import annotations
 
@@ -39,10 +39,10 @@ class ScrubberTests(unittest.TestCase):
     def test_preserves_rupiah_dates_and_out_of_range_digits(self) -> None:
         raw = "Beli barang Rp200.000 pada 2026-12-27, cadangan Rp100.000, kode 123456789"
         self.assertEqual(scrub_text(raw), raw)
-        # 20 digits exceeds the 10-19 digit rule and must not be partially masked.
+        # 20 digit melebihi batas 10-19 digit dan tidak boleh disamarkan sebagian.
         twenty = "Kode 12345678901234567890"
         self.assertEqual(scrub_text(twenty), twenty)
-        # Currency prefixed with Rp stays intact.
+        # Nominal berawalan Rp tetap dipertahankan.
         big_rp = "Target Rp10000000000"
         self.assertEqual(scrub_text(big_rp), big_rp)
 
@@ -83,7 +83,6 @@ class ScrubberTests(unittest.TestCase):
             "Saya demo_f01 (demo_f01@gmail.com, +62 812-3456-7890) mau beli barang Rp200.000 "
             "dan bayar sewa Rp350.000 pakai kartu 4111-1111-1111-1111 NIK 3201234567890001."
         )
-        # Warm-up run
         scrub_text(sample, username="demo_f01")
         iterations = 1000
         start = time.perf_counter()

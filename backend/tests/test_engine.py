@@ -1,4 +1,4 @@
-"""Unit tests for the deterministic Monexa financial engine (F01 + edge cases)."""
+"""Pengujian unit untuk mesin keuangan deterministik (F01 dan kasus batas)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from engine import (
 H = date(2026, 12, 27)
 
 
-def f01_events() -> list[AgendaEvent]:
+def _f01_events() -> list[AgendaEvent]:
     return [
         AgendaEvent(id="rent", kind="bill", amount_rp=350_000, due_date=H + timedelta(days=1), priority=5),
         AgendaEvent(id="honor", kind="income_uncertain", amount_rp=300_000, due_date=H + timedelta(days=2)),
@@ -36,7 +36,7 @@ class EngineTests(unittest.TestCase):
         result = project_digital_twin(
             actual_balance_rp=500_000,
             reserve_rp=100_000,
-            events=f01_events(),
+            events=_f01_events(),
             today=H,
             horizon_days=14,
             purchase=PurchaseCandidate(amount_rp=200_000, purchase_date=H),
@@ -45,7 +45,7 @@ class EngineTests(unittest.TestCase):
         sched = result.scenarios["scheduled"]
         delayed = result.scenarios["delayed"]
 
-        # End of H, H+1, H+2 under Conservative (no honor)
+        # Akhir H, H+1, H+2 pada skenario conservative (tanpa honor)
         self.assertEqual(cons.points[0].end_balance_rp, 300_000)
         self.assertEqual(cons.points[1].end_balance_rp, -50_000)
         self.assertEqual(cons.points[2].end_balance_rp, -50_000)
@@ -53,13 +53,13 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(cons.first_breach_balance_rp, -50_000)
         self.assertEqual(cons.max_shortfall_rp, 150_000)
 
-        # Scheduled includes Rp300k honor at H+2
+        # Skenario scheduled memasukkan honor Rp300rb pada H+2
         self.assertEqual(sched.points[0].end_balance_rp, 300_000)
         self.assertEqual(sched.points[1].end_balance_rp, -50_000)
         self.assertEqual(sched.points[2].end_balance_rp, 250_000)
         self.assertEqual(sched.first_breach_date, H + timedelta(days=1))
 
-        # Delayed shifts Rp300k honor by +7 days (to H+9)
+        # Skenario delayed menggeser honor Rp300rb sejauh +7 hari (ke H+9)
         self.assertEqual(delayed.points[8].end_balance_rp, -50_000)
         self.assertEqual(delayed.points[9].end_balance_rp, 250_000)
 
@@ -67,7 +67,7 @@ class EngineTests(unittest.TestCase):
         result = project_digital_twin(
             actual_balance_rp=500_000,
             reserve_rp=100_000,
-            events=f01_events(),
+            events=_f01_events(),
             today=H,
             horizon_days=14,
             purchase=PurchaseCandidate(amount_rp=50_000, purchase_date=H),
@@ -75,7 +75,7 @@ class EngineTests(unittest.TestCase):
         cons = result.scenarios["conservative"]
         sched = result.scenarios["scheduled"]
 
-        # Exact equality == reserve_rp (100_000) must be treated as valid/safe.
+        # Nilai tepat == reserve_rp (100_000) harus dianggap aman.
         self.assertEqual(cons.points[0].end_balance_rp, 450_000)
         self.assertEqual(cons.points[1].end_balance_rp, 100_000)
         self.assertEqual(cons.points[2].end_balance_rp, 100_000)
@@ -87,7 +87,7 @@ class EngineTests(unittest.TestCase):
         res = resolve_conflicts(
             actual_balance_rp=500_000,
             reserve_rp=100_000,
-            events=f01_events(),
+            events=_f01_events(),
             today=H,
             horizon_days=14,
             purchase=PurchaseCandidate(amount_rp=200_000, purchase_date=H),
@@ -98,9 +98,8 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(top.action_type, "cap")
         self.assertEqual(top.purchase_amount_rp, 50_000)
         self.assertEqual(top.conservative_min_balance_rp, 100_000)
-        # delay_7 puts Rp200k on H+7 with conservative balance -50k, so it must be excluded.
+        # delay_7 menaruh Rp200rb pada H+7 dengan saldo conservative -50rb sehingga wajib gugur.
         self.assertNotIn("delay_7", [o.action_type for o in res.options])
-        # Actual balance in baseline is untouched.
         self.assertEqual(res.baseline.actual_balance_rp, 500_000)
 
     def test_overdue_obligation_once_and_overdue_income_excluded(self) -> None:
@@ -149,7 +148,7 @@ class EngineTests(unittest.TestCase):
             )
             for i in range(8)
         ]
-        # Adding a 9th recurring goal must not expand past 256 combinations.
+        # Penambahan target berulang ke-9 tidak boleh melebihi 256 kombinasi.
         goals.append(
             AgendaEvent(
                 id="g_rec",
@@ -160,9 +159,8 @@ class EngineTests(unittest.TestCase):
                 recurrence="weekly",
             )
         )
-        # Actual 500k, reserve 100k, buy 200k today, 8 non-rec goals of 50k (400k), rec goal 10k x4 (40k).
-        # Total outflow if no goal deferred = 200k + 400k + 40k = 640k -> balance -140k (shortfall 240k).
-        # Need to defer at least 5 goals (250k) to stay >= 100k.
+        # Saldo 500rb, reserve 100rb, beli 200rb hari ini, 8 target non-berulang 50rb (400rb),
+        # target berulang 10rb x4 (40rb) -> total keluar 640rb (-140rb). Perlu menunda minimal 5 target (250rb).
         res = resolve_conflicts(
             actual_balance_rp=500_000,
             reserve_rp=100_000,
@@ -178,7 +176,7 @@ class EngineTests(unittest.TestCase):
         top = res.options[0]
         self.assertEqual(top.action_type, "keep")
         self.assertEqual(len(top.deferred_goal_ids), 5)
-        # Lowest-priority goal g0 should be deferred first.
+        # Target berprioritas terendah (g0) harus ditunda lebih dulu.
         self.assertIn("g0", top.deferred_goal_ids)
         self.assertGreaterEqual(top.conservative_min_balance_rp, 100_000)
 
@@ -186,7 +184,7 @@ class EngineTests(unittest.TestCase):
         res_default = resolve_conflicts(
             actual_balance_rp=500_000,
             reserve_rp=100_000,
-            events=f01_events(),
+            events=_f01_events(),
             today=H,
             horizon_days=14,
             purchase=PurchaseCandidate(amount_rp=200_000, purchase_date=H),
@@ -196,7 +194,7 @@ class EngineTests(unittest.TestCase):
         res_penalized = resolve_conflicts(
             actual_balance_rp=500_000,
             reserve_rp=100_000,
-            events=f01_events(),
+            events=_f01_events(),
             today=H,
             horizon_days=14,
             purchase=PurchaseCandidate(amount_rp=200_000, purchase_date=H),
