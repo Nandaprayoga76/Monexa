@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- app_name dihasilkan otomatis melalui resValue dari APP_NAME di build.gradle.kts -->
+    <string name="nav_workspace">Workspace</string>
+    <string name="nav_ledger">Buku Besar</string>
+</resources>

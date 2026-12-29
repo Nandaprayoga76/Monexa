@@ -1,18 +1,53 @@
+# Lingkungan & kredensial (jangan pernah di-commit)
 .env
 .env.*
-.venv*
-
 !.env.example
-
-.vscode/
-.idea/
-
-.local/
 *.jks
 *.keystore
-*.sql
-*.dump
+*.p12
+*.pem
+google-services.json
+local.properties
 
+# Virtual environment & cache Python
+.venv*
+venv/
 __pycache__/
 *.py[cod]
+*$py.class
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Basis data & file kerja lokal
+.local/
+*.sql
+*.dump
+*.sqlite3
+*.db
+
+# Android, Gradle & Kotlin
+.gradle/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+*.iml
+
+# IDE, editor & sistem operasi
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

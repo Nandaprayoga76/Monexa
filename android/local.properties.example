@@ -1,0 +1,11 @@
+# Salin file ini menjadi local.properties (jangan di-commit ke Git).
+# Sesuaikan path SDK Android lokal Anda.
+sdk.dir=D:\\Android\\sdk
+
+# Nama aplikasi diambil dari APP_NAME (harus selaras dengan .env backend).
+APP_NAME=Monexa
+
+# Base URL REST API backend (harus diakhiri tanda "/").
+# Untuk emulator Android ke localhost backend gunakan: http://10.0.2.2:8000/api/
+# Untuk produksi wajib HTTPS.
+API_BASE_URL=https://api.example.com/api/

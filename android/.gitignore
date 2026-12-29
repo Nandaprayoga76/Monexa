@@ -1,0 +1,26 @@
+# Artefak build Android, Gradle & Kotlin
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+
+# Konfigurasi lokal & kunci penandatanganan
+local.properties
+*.jks
+*.keystore
+google-services.json
+
+# IDE & sistem operasi
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
