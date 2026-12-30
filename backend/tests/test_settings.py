@@ -25,6 +25,19 @@ STRIPPED_ENV_KEYS: tuple[str, ...] = (
     "DB_NAME",
     "DB_SSLMODE",
     "DJANGO_ENV_FILE",
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_BASE_URL",
+    "DEEPSEEK_MODEL",
+    "GEMINI_API_KEY",
+    "GEMINI_PRIMARY_MODEL",
+    "GEMINI_SECONDARY_MODEL",
+    "LLM_TOTAL_BUDGET_SECONDS",
+    "LLM_CIRCUIT_COOLDOWN_SECONDS",
+    "LLM_DEEPSEEK_TIMEOUT_SECONDS",
+    "LLM_GEMINI_PRIMARY_TIMEOUT_SECONDS",
+    "LLM_GEMINI_SECONDARY_TIMEOUT_SECONDS",
+    "AGENT_MAX_TOOL_TURNS",
+    "AGENT_RUN_ASYNC",
 )
 VALID_PROD_DJANGO_SECRET = "prod-django-secret-key-at-least-32-bytes-01"
 VALID_PROD_JWT_SECRET = "prod-jwt-secret-key-at-least-32-bytes-02"
@@ -171,6 +184,20 @@ class SettingsSecurityTests(unittest.TestCase):
             },
             probe_code=probe,
         )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip(), "OK")
+
+    def test_llm_tier_defaults_match_four_tier_policy(self) -> None:
+        probe = (
+            "from config import settings; "
+            "assert settings.DEEPSEEK_MODEL == 'deepseek-flash'; "
+            "assert settings.GEMINI_PRIMARY_MODEL == 'gemini-3.8-flash'; "
+            "assert settings.GEMINI_SECONDARY_MODEL == 'gemini-3.1-flash'; "
+            "assert settings.LLM_TOTAL_BUDGET_SECONDS == 20.0; "
+            "assert settings.AGENT_MAX_TOOL_TURNS == 5; "
+            "print('OK')"
+        )
+        result = _run_settings_import({"APP_ENV": "development"}, probe_code=probe)
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertEqual(result.stdout.strip(), "OK")
 
