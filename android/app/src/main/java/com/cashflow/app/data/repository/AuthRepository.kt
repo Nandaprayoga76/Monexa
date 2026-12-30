@@ -17,12 +17,19 @@ class AuthRepository(
 
     fun currentUsername(): String? = tokenStore.getUsername()
 
+    fun isDemoAccount(): Boolean = tokenStore.isDemoAccount()
+
+    fun clearLocalSession() {
+        tokenStore.clear()
+    }
+
     suspend fun login(username: String, password: String): Result<UserDto> = runCatching {
         val response = apiService.login(LoginRequestDto(username = username, password = password))
         tokenStore.saveTokens(
             accessToken = response.accessToken,
             refreshToken = response.refreshToken,
-            username = response.user.username
+            username = response.user.username,
+            isDemo = response.user.isDemo
         )
         response.user
     }

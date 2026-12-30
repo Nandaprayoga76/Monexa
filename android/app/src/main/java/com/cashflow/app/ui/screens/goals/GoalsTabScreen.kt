@@ -33,9 +33,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cashflow.app.R
 import com.cashflow.app.ui.components.GoalMountainIllustration
 import com.cashflow.app.ui.components.LagoonProgressRing
 import com.cashflow.app.ui.components.LagoonProgressTrack
@@ -59,6 +62,28 @@ fun GoalsTabScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 22.dp, vertical = 8.dp)
     ) {
+        if (goals.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 56.dp, horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Shield,
+                    contentDescription = null,
+                    tint = LagoonColors.Muted,
+                    modifier = Modifier.size(38.dp)
+                )
+                Text(
+                    text = stringResource(R.string.goals_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LagoonColors.Muted,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
         if (primaryGoal != null) {
             Box(
                 modifier = Modifier

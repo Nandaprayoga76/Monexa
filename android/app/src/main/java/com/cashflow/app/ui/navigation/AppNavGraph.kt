@@ -41,7 +41,7 @@ fun AppNavGraph(appContainer: AppContainer) {
             )
             LoginScreen(
                 viewModel = viewModel,
-                onLoginSuccess = {
+                onAuthenticated = { _, _ ->
                     navController.navigate(AppRoute.Workspace) {
                         popUpTo<AppRoute.Login> { inclusive = true }
                     }

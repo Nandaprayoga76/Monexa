@@ -19,9 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,7 +48,9 @@ import com.cashflow.app.ui.theme.LagoonColors
 fun LagoonHomeHeader(
     firstName: String,
     onProfileClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isDemo: Boolean = false,
+    demoBadgeLabel: String = ""
 ) {
     val heroBrush = Brush.linearGradient(
         colors = listOf(
@@ -53,6 +59,7 @@ fun LagoonHomeHeader(
             LagoonColors.HeroEnd
         )
     )
+    val greeting = if (firstName.isBlank()) "Hai!" else "Hai, $firstName"
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -72,13 +79,22 @@ fun LagoonHomeHeader(
                 modifier = Modifier.weight(1f)
             ) {
                 AppWaveLogo(color = Color.White, width = 42.dp)
-                Text(
-                    text = "Hai, $firstName",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                androidx.compose.foundation.layout.Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isDemo && demoBadgeLabel.isNotBlank()) {
+                        Text(
+                            text = demoBadgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFE0F4F5)
+                        )
+                    }
+                }
             }
             Box(
                 modifier = Modifier
@@ -92,6 +108,60 @@ fun LagoonHomeHeader(
             ) {
                 ProfileAvatar(size = 46.dp)
             }
+        }
+    }
+}
+
+@Composable
+fun LagoonAuthHeader(
+    appName: String,
+    modifier: Modifier = Modifier,
+    onBackClick: (() -> Unit)? = null,
+    backContentDescription: String = "Kembali"
+) {
+    val heroBrush = Brush.linearGradient(
+        colors = listOf(
+            LagoonColors.HeroStart,
+            LagoonColors.HeroMid,
+            LagoonColors.HeroEnd
+        )
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .background(heroBrush)
+            .statusBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 20.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBackClick != null) {
+                IconButton(
+                    onClick = onBackClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = backContentDescription,
+                        tint = Color.White
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            AppWaveLogo(color = Color.White, width = 38.dp)
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = appName,
+                style = MaterialTheme.typography.headlineSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

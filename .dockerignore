@@ -1,0 +1,15 @@
+.git
+.gitignore
+.local
+.env
+.env.*
+android
+backups
+fixtures
+.venv*
+.pytest_cache
+**/__pycache__
+**/*.pyc
+**/*.jks
+**/*.sql
+**/*.sql.gz

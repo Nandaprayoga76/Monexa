@@ -13,6 +13,9 @@ STRIPPED_ENV_KEYS: tuple[str, ...] = (
     "APP_ENV",
     "APP_NAME",
     "DEBUG",
+    "ALLOWED_HOSTS",
+    "SECURE_SSL_REDIRECT",
+    "CSRF_TRUSTED_ORIGINS",
     "ENABLE_DEMO_ENDPOINTS",
     "DJANGO_SECRET_KEY",
     "JWT_SECRET_KEY",
@@ -198,6 +201,74 @@ class SettingsSecurityTests(unittest.TestCase):
             "print('OK')"
         )
         result = _run_settings_import({"APP_ENV": "development"}, probe_code=probe)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip(), "OK")
+
+    def test_production_enables_https_security_flags_and_csrf_origins(self) -> None:
+        probe = (
+            "from config import settings; "
+            "assert settings.SECURE_SSL_REDIRECT is True; "
+            "assert settings.SECURE_PROXY_SSL_HEADER == ('HTTP_X_FORWARDED_PROTO', 'https'); "
+            "assert settings.SESSION_COOKIE_SECURE is True; "
+            "assert settings.CSRF_COOKIE_SECURE is True; "
+            "assert settings.SECURE_CONTENT_TYPE_NOSNIFF is True; "
+            "assert r'^healthz/?$' in settings.SECURE_REDIRECT_EXEMPT; "
+            "assert settings.CSRF_TRUSTED_ORIGINS == ['https://api.example.com']; "
+            "print('OK')"
+        )
+        result = _run_settings_import(
+            {
+                "APP_ENV": "production",
+                "DJANGO_SECRET_KEY": VALID_PROD_DJANGO_SECRET,
+                "JWT_SECRET_KEY": VALID_PROD_JWT_SECRET,
+                "CSRF_TRUSTED_ORIGINS": "https://api.example.com",
+            },
+            probe_code=probe,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip(), "OK")
+
+    def test_development_disables_https_redirect_and_secure_cookies(self) -> None:
+        probe = (
+            "from config import settings; "
+            "assert settings.SECURE_SSL_REDIRECT is False; "
+            "assert settings.SECURE_PROXY_SSL_HEADER is None; "
+            "assert settings.SESSION_COOKIE_SECURE is False; "
+            "assert settings.CSRF_COOKIE_SECURE is False; "
+            "print('OK')"
+        )
+        result = _run_settings_import({"APP_ENV": "development"}, probe_code=probe)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip(), "OK")
+
+    def test_healthz_endpoint_exempt_from_ssl_redirect(self) -> None:
+        probe = (
+            "import json, os, django; "
+            "os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings'; "
+            "django.setup(); "
+            "from django.conf import settings; "
+            "from django.http import JsonResponse; "
+            "from django.middleware.security import SecurityMiddleware; "
+            "from django.test import RequestFactory; "
+            "mw = SecurityMiddleware(lambda req: JsonResponse({'status': 'ok', 'app_name': settings.APP_NAME})); "
+            "req_health = RequestFactory().get('/healthz'); "
+            "resp_health = mw(req_health); "
+            "assert resp_health.status_code == 200, f'health_status={resp_health.status_code}'; "
+            "assert json.loads(resp_health.content) == {'status': 'ok', 'app_name': 'Monexa'}; "
+            "req_api = RequestFactory().get('/api/state'); "
+            "resp_api = mw(req_api); "
+            "assert resp_api.status_code == 301, f'api_status={resp_api.status_code}'; "
+            "print('OK')"
+        )
+        result = _run_settings_import(
+            {
+                "APP_ENV": "production",
+                "DJANGO_SECRET_KEY": VALID_PROD_DJANGO_SECRET,
+                "JWT_SECRET_KEY": VALID_PROD_JWT_SECRET,
+                "ALLOWED_HOSTS": "testserver,127.0.0.1,localhost",
+            },
+            probe_code=probe,
+        )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertEqual(result.stdout.strip(), "OK")
 

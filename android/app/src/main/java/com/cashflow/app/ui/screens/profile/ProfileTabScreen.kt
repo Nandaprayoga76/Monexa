@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsNone
@@ -41,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -48,6 +50,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.cashflow.app.R
 import com.cashflow.app.core.config.AppConfig
 import com.cashflow.app.ui.components.ProfileAvatar
 import com.cashflow.app.ui.theme.LagoonColors
@@ -55,6 +58,7 @@ import com.cashflow.app.ui.theme.LagoonColors
 @Composable
 fun ProfileTabScreen(
     profileName: String,
+    isDemo: Boolean,
     reminderTime: String,
     historyEnabled: Boolean,
     periodDays: Int,
@@ -65,6 +69,7 @@ fun ProfileTabScreen(
     onOpenPeriod: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenResetDemo: () -> Unit,
+    onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -90,7 +95,11 @@ fun ProfileTabScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Akun demo ${AppConfig.APP_NAME}",
+                    text = if (isDemo) {
+                        stringResource(R.string.demo_badge_label)
+                    } else {
+                        AppConfig.APP_NAME
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = LagoonColors.Muted
                 )
@@ -151,15 +160,31 @@ fun ProfileTabScreen(
             value = "$periodDays hari",
             onClick = onOpenPeriod
         )
-        SettingRow(Icons.Outlined.Shield, "Privasi data", onClick = onOpenPrivacy)
+        SettingRow(
+            icon = Icons.Outlined.Shield,
+            label = "Privasi data",
+            value = stringResource(R.string.profile_ai_consent_info),
+            onClick = onOpenPrivacy
+        )
 
         SectionHeading("Aplikasi")
         HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
-        SettingRow(Icons.Outlined.RestartAlt, "Reset data demo", onClick = onOpenResetDemo)
+        if (isDemo) {
+            SettingRow(
+                Icons.Outlined.RestartAlt,
+                stringResource(R.string.action_reset_f01),
+                onClick = onOpenResetDemo
+            )
+        }
+        SettingRow(
+            icon = Icons.AutoMirrored.Outlined.Logout,
+            label = stringResource(R.string.action_logout),
+            onClick = onLogout
+        )
 
         Spacer(modifier = Modifier.height(22.dp))
         Text(
-            text = "${AppConfig.APP_NAME} · Pratinjau Antarmuka\nData contoh lokal (belum terhubung ke backend).",
+            text = "${AppConfig.APP_NAME}\n${stringResource(R.string.profile_ai_consent_info)}.",
             style = MaterialTheme.typography.bodySmall,
             color = LagoonColors.Muted,
             textAlign = TextAlign.Center,

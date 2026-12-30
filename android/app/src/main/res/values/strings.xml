@@ -3,4 +3,114 @@
     <!-- app_name dihasilkan otomatis melalui resValue dari APP_NAME di build.gradle.kts -->
     <string name="nav_workspace">Workspace</string>
     <string name="nav_ledger">Buku Besar</string>
+
+    <!-- Navigasi 5 Tab Lagoon V2 -->
+    <string name="nav_agen">Agen</string>
+    <string name="nav_catatan">Catatan</string>
+    <string name="nav_goals">Goals</string>
+    <string name="nav_academy">Academy</string>
+    <string name="nav_profil">Profil</string>
+
+    <!-- Sambutan & Masuk -->
+    <string name="welcome_headline">Kenali kebiasaan belanjamu.</string>
+    <string name="action_login">Masuk</string>
+    <string name="action_try_demo">Coba akun demo</string>
+    <string name="auth_username_label">Nama pengguna</string>
+    <string name="auth_username_hint">Masukkan nama pengguna</string>
+    <string name="auth_password_label">Kata sandi</string>
+    <string name="auth_password_hint">Masukkan kata sandi</string>
+    <string name="auth_privacy_notice">%1$s tidak terhubung ke bank dan tidak menyimpan saldo rekening aslimu. Aplikasi hanya menyimpan catatan, agenda, dan skenario simulasi yang kamu masukkan. Setiap analisis AI memerlukan izin baru darimu.</string>
+    <string name="auth_error_invalid">Periksa nama pengguna dan kata sandi.</string>
+    <string name="auth_error_session_expired">Sesi berakhir. Silakan masuk kembali.</string>
+    <string name="auth_demo_sheet_title">Pilih akun demo</string>
+    <string name="auth_demo_f01_label">demo_f01 (Skenario F01)</string>
+    <string name="auth_demo_b_label">demo_b (Akun isolasi B)</string>
+    <string name="auth_show_password">Tampilkan kata sandi</string>
+    <string name="auth_hide_password">Sembunyikan kata sandi</string>
+    <string name="auth_loading">Memeriksa akun…</string>
+    <string name="demo_badge_label">Data contoh</string>
+    <string name="action_reset_f01">Reset Data Sintetis F01</string>
+    <string name="action_confirm_reset">Reset F01</string>
+    <string name="action_retry">Coba lagi</string>
+    <string name="dialog_reset_f01_body">Kembalikan akun demo ke skenario awal F01 (saldo Rp500.000, cadangan Rp100.000, sewa besok Rp350.000, honor lusa Rp300.000)?</string>
+    <string name="state_loading">Memuat data…</string>
+    <string name="state_error_generic">Gagal memuat status dari server. Periksa koneksi lalu coba lagi.</string>
+    <string name="state_version_badge">v%1$d</string>
+
+    <!-- Beranda Agen & Strip Ringkas -->
+    <string name="agent_greeting_named">Hai, %1$s</string>
+    <string name="agent_greeting_default">Hai!</string>
+    <string name="strip_actual_balance">Saldo aktual</string>
+    <string name="strip_reserve">Cadangan</string>
+    <string name="quick_check_purchase">Cek belanja</string>
+    <string name="quick_record_money">Catat uang</string>
+    <string name="agent_input_hint">Tanya %1$s…</string>
+    <string name="action_send">Kirim</string>
+    <string name="agent_ambiguous_prompt">Berapa harganya dan kapan kamu mau membelinya?</string>
+
+    <!-- Banner Pengawas Proaktif (Watchdog) -->
+    <string name="watchdog_title">Perlu perhatian</string>
+    <string name="watchdog_f01_message">Honor Rp300.000 belum masuk dan sewa jatuh tempo besok. Mau tinjau rencana pengeluaranmu?</string>
+    <string name="watchdog_dynamic_breach">Proyeksi dana turun Rp%1$s di bawah cadangan pada %2$s. Mau tinjau rencana pengeluaranmu?</string>
+    <string name="action_find_solution">Cari solusi</string>
+    <string name="action_later">Nanti saja</string>
+
+    <!-- Bottom Sheet Persetujuan Cloud AI (2 Tombol Saja) -->
+    <string name="ai_provider_label">%1$s Cloud AI</string>
+    <string name="consent_title">Izinkan %1$s?</string>
+    <string name="consent_intro">Kami akan mengecek dampak rencana belanjamu. Izin ini hanya berlaku untuk satu analisis.</string>
+    <string name="consent_shared_body">Dibagikan untuk analisis ini: nominal pembelian, tanggal, total per kategori, saldo &amp; cadangan sintetis, serta jadwal tagihan/pemasukan (tanpa nama tempat atau catatan).</string>
+    <string name="consent_excluded_body">Tidak dibagikan: nama pengguna, email, nomor telepon, nomor rekening, kata sandi, nama tempat, dan catatan pribadi.</string>
+    <string name="consent_disclaimer">Hasilnya hanya untuk informasi. Kamu yang menentukan apakah rencana akan disimpan.</string>
+    <string name="action_allow_monexa_ai">Izinkan %1$s AI</string>
+    <string name="action_cancel">Batal</string>
+    <string name="consent_cancelled_message">Analisis dibatalkan. Catatan dan rencanamu tetap sama.</string>
+
+    <!-- Glass-Box Tool-Call Timeline -->
+    <string name="tool_get_conflicts">Memeriksa tagihan &amp; proyeksi 3 skenario</string>
+    <string name="tool_get_behavior">Membaca kebiasaan belanja 7 hari</string>
+    <string name="tool_compare_alternatives">Membandingkan opsi aman</string>
+    <string name="tool_prepare_proposal">Menyiapkan draf rencana untuk ditinjau</string>
+
+    <!-- Grafik Digital Twin 3 Skenario & Lencana Non-Warna -->
+    <string name="scenario_conservative">Konservatif</string>
+    <string name="scenario_scheduled">Terjadwal</string>
+    <string name="scenario_delayed">Tertunda 7 hari</string>
+    <string name="chart_reserve_label">Cadangan Rp%1$s</string>
+    <string name="action_view_details">Lihat rincian</string>
+    <string name="badge_safe">✓ Aman</string>
+    <string name="badge_warning">▲ Perlu perhatian</string>
+    <string name="badge_deficit">! Defisit</string>
+    <string name="badge_insufficient_data">○ Data belum cukup</string>
+    <string name="f01_accessible_summary">Defisit besok. Jika kamu belanja Rp200.000 hari ini, proyeksi dana tersisa setelah sewa adalah −Rp50.000 (Rp150.000 di bawah cadangan Rp100.000). Batas belanja Rp50.000 hari ini menjaga dana tetap Rp100.000 setelah sewa. Menunggu tanpa membeli menyisakan Rp150.000 besok. Jika honor Rp300.000 benar-benar masuk lusa, membeli Rp200.000 saat itu menyisakan Rp250.000.</string>
+
+    <!-- Keputusan, Modal Konfirmasi Terpisah, Fallback & Error -->
+    <string name="action_approve_save">Setujui &amp; simpan</string>
+    <string name="action_counter">Tawar balik</string>
+    <string name="action_reject">Tolak</string>
+    <string name="confirm_cap_title">Simpan batas belanja Rp%1$s?</string>
+    <string name="confirm_cap_body">Rencana batas untuk hari ini akan disimpan (versi v%1$d → v%2$d). Saldo aktual Rp%3$s dan transaksi tercatat tidak berubah.</string>
+    <string name="decision_approved_message">Batas belanja Rp%1$s disimpan. Saldo aktual tetap Rp%2$s.</string>
+    <string name="decision_rejected_message">Rencana ditolak. Preferensimu dicatat dan saldo tetap sama.</string>
+    <string name="fallback_banner_message">%1$s sedang tidak tersedia. Menampilkan simulasi lokal deterministik.</string>
+    <string name="error_stale_version">Rencana sudah berubah. Hitung ulang sebelum menyetujui.</string>
+    <string name="action_recalculate">Hitung ulang</string>
+    <string name="error_no_safe_options">Belum ada opsi aman yang menjaga cadangan. Kekurangan terbesar Rp%1$s pada %2$s.</string>
+    <string name="warning_duplicate_tx">Transaksi serupa sudah tercatat hari ini. Pastikan tidak ganda.</string>
+    <string name="error_offline">Kamu sedang offline. Sinkronisasi terakhir: %1$s WIB. Hubungkan kembali untuk menyimpan perubahan.</string>
+
+    <!-- Catatan, Goals, Academy Pratinjau & Profil -->
+    <string name="ledger_empty">Belum ada transaksi. Catat yang pertama.</string>
+    <string name="ledger_save_failed">Belum tersimpan. Coba lagi.</string>
+    <string name="goals_empty">Buat target pertama</string>
+    <string name="goals_achieved">Target tercapai</string>
+    <string name="academy_preview_badge">Pratinjau materi</string>
+    <string name="academy_try_with_agent">Coba dengan Agen</string>
+    <string name="academy_draft_question">Bisa belanja Rp200.000 hari ini?</string>
+    <string name="profile_ai_consent_info">Izin diminta setiap analisis</string>
+    <string name="action_logout">Keluar</string>
+
+    <!-- TalkBack Accessibility Labels -->
+    <string name="a11y_ledger_row">%1$s, Rp%2$s, ketuk untuk detail</string>
+    <string name="a11y_goal_row">%1$s, %2$d persen, ketuk untuk detail</string>
 </resources>

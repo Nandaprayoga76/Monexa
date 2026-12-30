@@ -26,6 +26,8 @@ fun escapeBuildConfigString(value: String): String {
 }
 
 val appName = configValue("APP_NAME", "CashflowApp")
+val demoF01Password = configValue("DEMO_F01_PASSWORD", "demo_f01-local-dev")
+val demoBPassword = configValue("DEMO_B_PASSWORD", "demo_b-local-dev")
 val debugApiBaseUrl = configValue("API_BASE_URL", "http://10.0.2.2:8000/api/").let { url ->
     if (url.endsWith("/")) url else "$url/"
 }
@@ -46,6 +48,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "APP_NAME", "\"${escapeBuildConfigString(appName)}\"")
+        buildConfigField("String", "DEMO_F01_PASSWORD", "\"${escapeBuildConfigString(demoF01Password)}\"")
+        buildConfigField("String", "DEMO_B_PASSWORD", "\"${escapeBuildConfigString(demoBPassword)}\"")
         resValue("string", "app_name", appName)
     }
 

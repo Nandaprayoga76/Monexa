@@ -50,12 +50,16 @@ APP_NAME = os.environ.get("APP_NAME", "Monexa").strip() or "Monexa"
 APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
 
+
+def _read_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() == "true"
+
+
 # Kebijakan endpoint demo (/api/demo/* otomatis nonaktif di production kecuali diset true)
-_demo_flag = os.environ.get("ENABLE_DEMO_ENDPOINTS")
-if _demo_flag is None:
-    ENABLE_DEMO_ENDPOINTS = not IS_PRODUCTION
-else:
-    ENABLE_DEMO_ENDPOINTS = _demo_flag.strip().lower() == "true"
+ENABLE_DEMO_ENDPOINTS = _read_bool("ENABLE_DEMO_ENDPOINTS", default=not IS_PRODUCTION)
 
 # Konfigurasi rantai failover LLM 4-tier server-side (kunci API tidak pernah dikirim ke klien).
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "").strip()
@@ -80,7 +84,7 @@ LLM_GEMINI_PRIMARY_TIMEOUT_SECONDS = float(os.environ.get("LLM_GEMINI_PRIMARY_TI
 LLM_GEMINI_SECONDARY_TIMEOUT_SECONDS = float(os.environ.get("LLM_GEMINI_SECONDARY_TIMEOUT_SECONDS", "5"))
 
 AGENT_MAX_TOOL_TURNS = int(os.environ.get("AGENT_MAX_TOOL_TURNS", "5"))
-AGENT_RUN_ASYNC = os.environ.get("AGENT_RUN_ASYNC", "true").strip().lower() == "true"
+AGENT_RUN_ASYNC = _read_bool("AGENT_RUN_ASYNC", default=True)
 
 def _resolve_security_secrets(
     is_production: bool,
@@ -127,16 +131,26 @@ SECRET_KEY, JWT_SECRET_KEY = _resolve_security_secrets(
 JWT_ACCESS_TTL_MINUTES = int(os.environ.get("JWT_ACCESS_TTL_MINUTES", "30"))
 JWT_REFRESH_TTL_DAYS = int(os.environ.get("JWT_REFRESH_TTL_DAYS", "14"))
 
-_debug_flag = os.environ.get("DEBUG")
-if _debug_flag is None:
-    DEBUG = not IS_PRODUCTION
-else:
-    DEBUG = _debug_flag.strip().lower() == "true"
+DEBUG = _read_bool("DEBUG", default=not IS_PRODUCTION)
 
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1,testserver").split(",")
     if host.strip()
+]
+
+# Penjaga HTTPS dan reverse proxy (aktif otomatis saat APP_ENV=production).
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https") if IS_PRODUCTION else None
+SECURE_SSL_REDIRECT = _read_bool("SECURE_SSL_REDIRECT", default=IS_PRODUCTION)
+# Kecualikan /healthz agar healthcheck lokal Docker/orchestrator tidak terkena redirect 301.
+SECURE_REDIRECT_EXEMPT = [r"^healthz/?$"]
+SESSION_COOKIE_SECURE = IS_PRODUCTION
+CSRF_COOKIE_SECURE = IS_PRODUCTION
+SECURE_CONTENT_TYPE_NOSNIFF = True
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
 ]
 
 INSTALLED_APPS = [

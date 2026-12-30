@@ -4,6 +4,9 @@
 package com.cashflow.app.data.repository
 
 import com.cashflow.app.data.remote.ApiService
+import com.cashflow.app.data.remote.dto.AgentRunCreateRequestDto
+import com.cashflow.app.data.remote.dto.AgentRunDetailResponseDto
+import com.cashflow.app.data.remote.dto.AgentRunStartResponseDto
 import com.cashflow.app.data.remote.dto.DecisionRequestDto
 import com.cashflow.app.data.remote.dto.DecisionResponseDto
 import com.cashflow.app.data.remote.dto.MutateRequestDto
@@ -38,4 +41,10 @@ class CashflowRepository(
         idempotencyKey: String = UUID.randomUUID().toString()
     ): Result<DecisionResponseDto> =
         runCatching { apiService.submitDecision(idempotencyKey = idempotencyKey, request = request) }
+
+    suspend fun startAgentRun(request: AgentRunCreateRequestDto): Result<AgentRunStartResponseDto> =
+        runCatching { apiService.startAgentRun(request = request) }
+
+    suspend fun getAgentRun(runId: String): Result<AgentRunDetailResponseDto> =
+        runCatching { apiService.getAgentRun(runId = runId) }
 }

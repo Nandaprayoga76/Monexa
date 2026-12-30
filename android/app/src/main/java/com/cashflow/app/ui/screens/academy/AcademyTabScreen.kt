@@ -39,9 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.cashflow.app.R
 import com.cashflow.app.ui.components.AcademyCoverIllustration
 import com.cashflow.app.ui.components.AppWaveLogo
 import com.cashflow.app.ui.components.LagoonPrimaryButton
@@ -117,6 +119,19 @@ fun AcademyTabScreen(
             }
 
             Spacer(modifier = Modifier.height(17.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(LagoonColors.NavActivePill)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.academy_preview_badge),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = LagoonColors.NavActiveIcon
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = leadLesson.title,
                 style = MaterialTheme.typography.headlineSmall,

@@ -9,3 +9,7 @@ APP_NAME=Monexa
 # Untuk emulator Android ke localhost backend gunakan: http://10.0.2.2:8000/api/
 # Untuk produksi wajib HTTPS.
 API_BASE_URL=https://api.example.com/api/
+
+# Kata sandi opsional akun demo sandbox (harus selaras dengan .env backend).
+DEMO_F01_PASSWORD=
+DEMO_B_PASSWORD=

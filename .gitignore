@@ -24,7 +24,9 @@ htmlcov/
 
 # Basis data & file kerja lokal
 .local/
+backups/
 *.sql
+*.sql.gz
 *.dump
 *.sqlite3
 *.db
