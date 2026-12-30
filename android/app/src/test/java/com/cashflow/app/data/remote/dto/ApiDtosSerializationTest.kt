@@ -95,4 +95,16 @@ class ApiDtosSerializationTest {
         assertEquals(100_000L, decoded.reserveRp)
         assertEquals(1, decoded.version)
     }
+
+    @Test
+    fun encode_registerRequest_usesConfirmPasswordSnakeCase() {
+        val payload = RegisterRequestDto(
+            username = "mahasiswa_ipb",
+            password = "StrongPassword123",
+            confirmPassword = "StrongPassword123"
+        )
+        val encoded = json.encodeToString(RegisterRequestDto.serializer(), payload)
+        assertTrue(encoded.contains(""""username":"mahasiswa_ipb""""))
+        assertTrue(encoded.contains(""""confirm_password":"StrongPassword123""""))
+    }
 }

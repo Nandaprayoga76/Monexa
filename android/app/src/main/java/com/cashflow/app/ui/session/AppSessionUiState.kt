@@ -1,5 +1,5 @@
 /**
- * State sesi aplikasi tingkat root untuk alur Splash, Sambutan/Masuk, dan Shell Utama.
+ * State sesi aplikasi tingkat root untuk Splash, Sambutan/Masuk/Daftar, dan Shell 5 tab live.
  */
 package com.cashflow.app.ui.session
 
@@ -16,7 +16,11 @@ sealed interface SessionStage {
         val username: String,
         val isDemo: Boolean,
         val state: StateDto? = null,
+        val horizonDays: Int = 14,
         val isLoadingState: Boolean = false,
+        val isMutating: Boolean = false,
+        val isOffline: Boolean = false,
+        val lastSyncedWib: String? = null,
         val stateError: String? = null,
         val statusBanner: String? = null
     ) : SessionStage

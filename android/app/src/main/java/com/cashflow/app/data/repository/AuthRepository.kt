@@ -7,6 +7,7 @@ import com.cashflow.app.core.security.TokenStore
 import com.cashflow.app.data.remote.ApiService
 import com.cashflow.app.data.remote.dto.LoginRequestDto
 import com.cashflow.app.data.remote.dto.LogoutRequestDto
+import com.cashflow.app.data.remote.dto.RegisterRequestDto
 import com.cashflow.app.data.remote.dto.UserDto
 
 class AuthRepository(
@@ -25,6 +26,27 @@ class AuthRepository(
 
     suspend fun login(username: String, password: String): Result<UserDto> = runCatching {
         val response = apiService.login(LoginRequestDto(username = username, password = password))
+        tokenStore.saveTokens(
+            accessToken = response.accessToken,
+            refreshToken = response.refreshToken,
+            username = response.user.username,
+            isDemo = response.user.isDemo
+        )
+        response.user
+    }
+
+    suspend fun register(
+        username: String,
+        password: String,
+        confirmPassword: String
+    ): Result<UserDto> = runCatching {
+        val response = apiService.register(
+            RegisterRequestDto(
+                username = username,
+                password = password,
+                confirmPassword = confirmPassword
+            )
+        )
         tokenStore.saveTokens(
             accessToken = response.accessToken,
             refreshToken = response.refreshToken,

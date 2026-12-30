@@ -1,8 +1,9 @@
 /**
- * Activity utama yang mengelola Splash cek sesi, layar Sambutan/Masuk, dan Shell 5 tab live.
+ * Activity utama yang mengelola Splash cek sesi, Sambutan/Masuk/Daftar, dan Shell 5 tab live.
  */
 package com.cashflow.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,13 +19,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cashflow.app.core.config.AppConfig
+import com.cashflow.app.core.notifications.EXTRA_TARGET_TAB
+import com.cashflow.app.core.notifications.TARGET_TAB_NOTES
 import com.cashflow.app.ui.components.AppWaveLogo
+import com.cashflow.app.ui.components.LagoonTab
 import com.cashflow.app.ui.screens.login.LoginScreen
 import com.cashflow.app.ui.screens.login.LoginViewModel
 import com.cashflow.app.ui.session.AppSessionViewModel
@@ -34,21 +39,46 @@ import com.cashflow.app.ui.theme.CashflowTheme
 import com.cashflow.app.ui.theme.LagoonColors
 
 class MainActivity : ComponentActivity() {
+    private val pendingNotificationTab = mutableStateOf<LagoonTab?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureTargetTab(intent)
 
         val appContainer = (application as CashflowApplication).container
         setContent {
             CashflowTheme {
-                CashflowAppRoot(appContainer = appContainer)
+                CashflowAppRoot(
+                    appContainer = appContainer,
+                    notificationTab = pendingNotificationTab.value,
+                    onConsumeNotificationTab = { pendingNotificationTab.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        captureTargetTab(intent)
+    }
+
+    private fun captureTargetTab(intent: Intent?) {
+        val target = intent?.getStringExtra(EXTRA_TARGET_TAB) ?: return
+        pendingNotificationTab.value = if (target == TARGET_TAB_NOTES) {
+            LagoonTab.NOTES
+        } else {
+            LagoonTab.AGENT
         }
     }
 }
 
 @Composable
-private fun CashflowAppRoot(appContainer: AppContainer) {
+private fun CashflowAppRoot(
+    appContainer: AppContainer,
+    notificationTab: LagoonTab?,
+    onConsumeNotificationTab: () -> Unit
+) {
     val sessionViewModel: AppSessionViewModel = viewModel(
         factory = AppSessionViewModel.provideFactory(
             authRepository = appContainer.authRepository,
@@ -97,16 +127,11 @@ private fun CashflowAppRoot(appContainer: AppContainer) {
 
         is SessionStage.Authenticated -> {
             LagoonAppShell(
-                username = current.username,
-                isDemo = current.isDemo,
-                liveState = current.state,
-                isLoadingState = current.isLoadingState,
-                stateError = current.stateError,
-                statusBanner = current.statusBanner,
-                onConsumeStatusBanner = sessionViewModel::consumeStatusBanner,
-                onRefreshState = sessionViewModel::refreshState,
-                onResetDemoF01 = sessionViewModel::resetDemoF01,
-                onLogout = sessionViewModel::logout
+                appContainer = appContainer,
+                sessionViewModel = sessionViewModel,
+                sessionState = current,
+                notificationTab = notificationTab,
+                onConsumeNotificationTab = onConsumeNotificationTab
             )
         }
     }

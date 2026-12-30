@@ -32,6 +32,7 @@ from core.schemas import (
     PlanIn,
     PlanOut,
     RefreshIn,
+    RegisterIn,
     StateOut,
     TokenPairOut,
 )
@@ -41,6 +42,7 @@ from core.services import (
     execute_fallback_plan,
     execute_mutation,
     get_user_state,
+    register_user,
     reset_demo_f01,
 )
 
@@ -63,6 +65,19 @@ def login_view(request: HttpRequest, payload: LoginIn) -> dict[str, object]:
         raise ApiError(401, "UNAUTHORIZED", "Invalid username or password.")
 
     tokens = create_token_pair(user)
+    return {
+        **tokens,
+        "user": {
+            "id": user.id,
+            "username": user.username,
+            "is_demo": user.is_demo,
+        },
+    }
+
+
+@api.post("/auth/register", response=TokenPairOut, tags=["auth"])
+def register_view(request: HttpRequest, payload: RegisterIn) -> dict[str, object]:
+    user, tokens = register_user(payload)
     return {
         **tokens,
         "user": {

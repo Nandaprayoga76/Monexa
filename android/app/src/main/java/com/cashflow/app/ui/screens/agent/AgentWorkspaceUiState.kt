@@ -1,0 +1,56 @@
+/**
+ * State UI untuk Tab Agen: Watchdog, Consent Gate, polling Glass-Box, Digital Twin, dan keputusan.
+ */
+package com.cashflow.app.ui.screens.agent
+
+import com.cashflow.app.core.model.DigitalTwinChartModel
+import com.cashflow.app.core.model.ProposalOptionModel
+import com.cashflow.app.data.remote.dto.AgentTraceStepDto
+
+data class ConsentDraft(
+    val goalText: String,
+    val horizonDays: Int,
+    val purchaseAmountRp: Long? = null,
+    val purchaseDate: String? = null,
+    val parentRunId: String? = null,
+    val userConstraint: String? = null
+)
+
+data class PendingApprovalConfirmation(
+    val proposalId: String,
+    val proposalVersion: Int,
+    val option: ProposalOptionModel,
+    val idempotencyKey: String
+)
+
+data class AgentWorkspaceUiState(
+    val composerText: String = "",
+    val lastUserQuestion: String = "",
+    val assistantMessage: String? = null,
+    val horizonDays: Int = 14,
+    val dismissedWatchdogVersion: Int? = null,
+    val pendingConsentDraft: ConsentDraft? = null,
+    val isRunning: Boolean = false,
+    val isFallbackMode: Boolean = false,
+    val activeRunId: String? = null,
+    val activeRunMode: String? = null,
+    val activeRunStatus: String? = null,
+    val activeRunLatencyMs: Int = 0,
+    val traceSteps: List<AgentTraceStepDto> = emptyList(),
+    val activeChart: DigitalTwinChartModel? = null,
+    val activeProposalId: String? = null,
+    val activeProposalVersion: Int? = null,
+    val activeProposalStatus: String? = null,
+    val options: List<ProposalOptionModel> = emptyList(),
+    val selectedOptionId: String? = null,
+    val noSafeBreachDate: String? = null,
+    val noSafeShortfallRp: Long = 0L,
+    val isStaleOrExpired: Boolean = false,
+    val showChartDetailsSheet: Boolean = false,
+    val showCounterSheet: Boolean = false,
+    val counterConstraintInput: String = "",
+    val pendingApproval: PendingApprovalConfirmation? = null,
+    val isSubmittingDecision: Boolean = false,
+    val feedbackMessage: String? = null,
+    val isErrorFeedback: Boolean = false
+)

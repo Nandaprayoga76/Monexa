@@ -1,9 +1,10 @@
 /**
- * Shell utama 5 tab bergaya Lagoon beserta modal bottom sheet pratinjau lokal.
+ * Shell utama 5 tab bergaya Lagoon V2 yang seluruhnya terhubung ke backend REST live dan Spec v1.2.
  */
 package com.cashflow.app.ui.shell
 
 import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -65,20 +66,23 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cashflow.app.AppContainer
 import com.cashflow.app.R
 import com.cashflow.app.core.config.AppConfig
 import com.cashflow.app.core.format.DateFormatter
 import com.cashflow.app.core.format.RupiahFormatter
+import com.cashflow.app.core.model.computeRiskBadge
+import com.cashflow.app.core.model.parseDigitalTwinChart
 import com.cashflow.app.data.remote.dto.AgendaEventDto
+import com.cashflow.app.data.remote.dto.AgentRunDetailResponseDto
 import com.cashflow.app.data.remote.dto.StateDto
 import com.cashflow.app.data.remote.dto.TransactionDto
-import java.time.LocalDate
 import com.cashflow.app.ui.components.LagoonBottomBar
-import com.cashflow.app.ui.components.LagoonDetailRow
 import com.cashflow.app.ui.components.LagoonHomeHeader
 import com.cashflow.app.ui.components.LagoonNoticeBanner
 import com.cashflow.app.ui.components.LagoonPrimaryButton
-import com.cashflow.app.ui.components.LagoonProgressTrack
 import com.cashflow.app.ui.components.LagoonSecondaryButton
 import com.cashflow.app.ui.components.LagoonTab
 import com.cashflow.app.ui.components.LagoonTopBar
@@ -89,17 +93,26 @@ import com.cashflow.app.ui.preview.PreviewCategory
 import com.cashflow.app.ui.preview.PreviewGoal
 import com.cashflow.app.ui.preview.PreviewLesson
 import com.cashflow.app.ui.preview.PreviewTransaction
+import com.cashflow.app.ui.screens.academy.AcademyPlayerSheet
 import com.cashflow.app.ui.screens.academy.AcademyTabScreen
 import com.cashflow.app.ui.screens.agent.AgentTabScreen
+import com.cashflow.app.ui.screens.agent.AgentWorkspaceViewModel
+import com.cashflow.app.ui.screens.agent.ApproveConfirmationDialog
+import com.cashflow.app.ui.screens.agent.ChartDetailsBottomSheet
+import com.cashflow.app.ui.screens.agent.ConsentGateSheet
+import com.cashflow.app.ui.screens.agent.CounterProposalSheet
+import com.cashflow.app.ui.screens.agent.RiskBadgeChip
 import com.cashflow.app.ui.screens.goals.GoalsTabScreen
-import com.cashflow.app.ui.screens.goals.goalIcon
+import com.cashflow.app.ui.screens.goals.LiveGoalItem
+import com.cashflow.app.ui.screens.notes.LiveTransactionRow
 import com.cashflow.app.ui.screens.notes.NotesTabScreen
-import com.cashflow.app.ui.screens.notes.transactionIcon
+import com.cashflow.app.ui.screens.notes.TxTypeFilter
 import com.cashflow.app.ui.screens.profile.ProfileTabScreen
+import com.cashflow.app.ui.session.AppSessionViewModel
+import com.cashflow.app.ui.session.SessionStage
 import com.cashflow.app.ui.theme.LagoonColors
+import java.time.LocalDate
 import kotlinx.coroutines.launch
-
-private const val PREVIEW_NOTICE_TEXT = "Aksi ini akan dihubungkan pada tahap berikutnya."
 
 private fun mapBackendCategory(raw: String, isIncome: Boolean): PreviewCategory {
     if (isIncome) return PreviewCategory.PEMASUKAN
@@ -115,23 +128,27 @@ private fun mapBackendCategory(raw: String, isIncome: Boolean): PreviewCategory 
     }
 }
 
-private fun TransactionDto.toPreviewTransaction(): PreviewTransaction {
+private fun TransactionDto.toLiveTransactionRow(): LiveTransactionRow {
     val isIncome = txType.equals("income", ignoreCase = true)
     val parsedDate = runCatching { LocalDate.parse(txDate) }.getOrElse { DateFormatter.todayJakarta() }
     val titleText = note.ifBlank { category.replaceFirstChar { it.uppercase() } }
-    return PreviewTransaction(
-        id = id.hashCode(),
-        title = titleText,
-        amountRp = amountRp,
-        category = mapBackendCategory(category, isIncome),
-        date = parsedDate,
-        timeWib = "—",
-        note = note,
-        isIncome = isIncome
+    return LiveTransactionRow(
+        backendId = id,
+        createdAtIso = createdAt,
+        preview = PreviewTransaction(
+            id = id.hashCode(),
+            title = titleText,
+            amountRp = amountRp,
+            category = mapBackendCategory(category, isIncome),
+            date = parsedDate,
+            timeWib = "—",
+            note = note,
+            isIncome = isIncome
+        )
     )
 }
 
-private fun AgendaEventDto.toPreviewGoal(): PreviewGoal {
+private fun AgendaEventDto.toLiveGoalItem(): LiveGoalItem {
     val parsedDate = runCatching { LocalDate.parse(dueDate) }.getOrElse { DateFormatter.todayJakarta() }
     val savedRp = if (realizedTxId != null) amountRp else 0L
     val kind = when {
@@ -139,101 +156,128 @@ private fun AgendaEventDto.toPreviewGoal(): PreviewGoal {
         title.contains("laptop", ignoreCase = true) -> GoalIconKind.LAPTOP
         else -> GoalIconKind.PLANE
     }
-    return PreviewGoal(
-        id = id.hashCode(),
-        title = title,
-        savedRp = savedRp,
-        targetRp = amountRp,
-        dueDate = parsedDate,
-        iconKind = kind
+    return LiveGoalItem(
+        backendId = id,
+        priority = priority,
+        isRealized = realizedTxId != null,
+        preview = PreviewGoal(
+            id = id.hashCode(),
+            title = title,
+            savedRp = savedRp,
+            targetRp = amountRp,
+            dueDate = parsedDate,
+            iconKind = kind
+        )
     )
 }
 
-private sealed interface PreviewSheet {
-    data object Suggestions : PreviewSheet
-    data object PurchaseCheck : PreviewSheet
-    data object TransactionForm : PreviewSheet
-    data class TransactionDetail(val tx: PreviewTransaction) : PreviewSheet
-    data object FilterSheet : PreviewSheet
-    data object DateInfo : PreviewSheet
-    data class GoalDetail(val goal: PreviewGoal) : PreviewSheet
-    data object GoalForm : PreviewSheet
-    data class LessonPreview(val lesson: PreviewLesson) : PreviewSheet
-    data object ProfileEdit : PreviewSheet
-    data object CashSettings : PreviewSheet
-    data object Categories : PreviewSheet
-    data object Reminder : PreviewSheet
-    data object Period : PreviewSheet
-    data object PrivacyInfo : PreviewSheet
-    data object ResetDemo : PreviewSheet
+private sealed interface ActiveSheet {
+    data object PurchaseCheck : ActiveSheet
+    data object TransactionForm : ActiveSheet
+    data class TransactionDetail(val row: LiveTransactionRow) : ActiveSheet
+    data object FilterSheet : ActiveSheet
+    data object DateInfo : ActiveSheet
+    data object AgendaForm : ActiveSheet
+    data class AgendaDetail(val event: AgendaEventDto) : ActiveSheet
+    data class GoalDetail(val item: LiveGoalItem) : ActiveSheet
+    data object GoalForm : ActiveSheet
+    data class RunHistoryDetail(val runId: String) : ActiveSheet
+    data object ProfileEdit : ActiveSheet
+    data object CashSettings : ActiveSheet
+    data object Categories : ActiveSheet
+    data object Reminder : ActiveSheet
+    data object Notifications : ActiveSheet
+    data object Period : ActiveSheet
+    data object PrivacyInfo : ActiveSheet
+    data object ResetDemo : ActiveSheet
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LagoonAppShell(
-    username: String = "",
-    isDemo: Boolean = false,
-    liveState: StateDto? = null,
-    isLoadingState: Boolean = false,
-    stateError: String? = null,
-    statusBanner: String? = null,
-    onConsumeStatusBanner: () -> Unit = {},
-    onRefreshState: () -> Unit = {},
-    onResetDemoF01: () -> Unit = {},
-    onLogout: () -> Unit = {}
+    appContainer: AppContainer,
+    sessionViewModel: AppSessionViewModel,
+    sessionState: SessionStage.Authenticated,
+    notificationTab: LagoonTab? = null,
+    onConsumeNotificationTab: () -> Unit = {}
 ) {
+    val agentViewModel: AgentWorkspaceViewModel = viewModel(
+        factory = AgentWorkspaceViewModel.provideFactory(
+            cashflowRepository = appContainer.cashflowRepository,
+            reminderManager = appContainer.reminderManager,
+            currentUsername = { sessionState.username },
+            onStateChanged = { horizon -> sessionViewModel.refreshState(horizon) },
+            onUnauthorized = sessionViewModel::handleUnauthorized
+        )
+    )
+    val agentState by agentViewModel.uiState.collectAsStateWithLifecycle()
+
+    val liveState = sessionState.state
+    val username = sessionState.username
+    val isDemo = sessionState.isDemo
+
     var selectedTab by remember { mutableStateOf(LagoonTab.AGENT) }
     var dayOffset by remember { mutableIntStateOf(0) }
+    var selectedTypeFilter by remember { mutableStateOf(TxTypeFilter.ALL) }
     var selectedCategoryFilter by remember { mutableStateOf<PreviewCategory?>(null) }
-    var composerText by remember { mutableStateOf("") }
-    var currentQuestion by remember { mutableStateOf("Bisa belanja Rp200.000 hari ini?") }
     var historyEnabled by remember { mutableStateOf(true) }
     var periodDays by remember { mutableIntStateOf(14) }
-    var reminderTime by remember { mutableStateOf(LagoonSampleData.DEFAULT_REMINDER_TIME) }
     var profileName by remember(username) {
         mutableStateOf(username.ifBlank { LagoonSampleData.PROFILE_NAME })
     }
     var bookmarked by remember { mutableStateOf(false) }
-    var activeSheet by remember { mutableStateOf<PreviewSheet?>(null) }
+    var completedLessonIds by remember { mutableStateOf(setOf(0)) }
+    var activeLesson by remember { mutableStateOf<PreviewLesson?>(null) }
+    var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
+    var reminderRefreshKey by remember { mutableIntStateOf(0) }
+
+    var lastFocusedTxId by remember { mutableStateOf<String?>(null) }
+    var lastFocusedGoalId by remember { mutableStateOf<String?>(null) }
+
+    var runDetailLoading by remember { mutableStateOf(false) }
+    var runDetail by remember { mutableStateOf<AgentRunDetailResponseDto?>(null) }
+    var runDetailError by remember { mutableStateOf<String?>(null) }
+
+    val notesScrollState = rememberScrollState()
+    val goalsScrollState = rememberScrollState()
+    val academyScrollState = rememberScrollState()
+    val profileScrollState = rememberScrollState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val view = LocalView.current
 
-    val today = remember(liveState?.today) {
-        liveState?.today?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?: DateFormatter.todayJakarta()
-    }
-    val selectedDate = today.plusDays(dayOffset.toLong())
-    val mappedTransactions = remember(liveState?.transactions) {
-        liveState?.transactions?.map { it.toPreviewTransaction() } ?: emptyList()
-    }
-    val visibleTransactions = remember(mappedTransactions, selectedDate) {
-        mappedTransactions.filter { it.date == selectedDate }
-    }
-    val mappedGoals = remember(liveState?.agendaEvents) {
-        liveState?.agendaEvents
-            ?.filter { it.kind == "goal" }
-            ?.map { it.toPreviewGoal() }
-            ?: emptyList()
-    }
-    val lessons = remember { LagoonSampleData.lessons() }
-    val liveBalanceRp = liveState?.actualBalanceRp ?: 0L
-    val liveReserveRp = liveState?.reserveRp ?: 0L
-    val liveVersion = liveState?.version ?: 1
-    val liveAgendaSummary = remember(liveState?.agendaEvents, liveState?.watchdogAlert) {
-        when {
-            liveState?.watchdogAlert != null -> liveState.watchdogAlert.message
-            liveState != null -> "Cadangan minimum ${RupiahFormatter.format(liveState.reserveRp)} · ${liveState.agendaEvents.size} agenda aktif · v${liveState.version}."
-            else -> "Tarik atau tekan muat ulang untuk menyinkronkan status terbaru."
+    fun showToast(message: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
         }
     }
 
-    LaunchedEffect(statusBanner) {
-        if (!statusBanner.isNullOrBlank()) {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(statusBanner)
-            onConsumeStatusBanner()
+    LaunchedEffect(notificationTab) {
+        if (notificationTab != null) {
+            selectedTab = notificationTab
+            onConsumeNotificationTab()
+        }
+    }
+
+    BackHandler(enabled = selectedTab != LagoonTab.AGENT && activeSheet == null && activeLesson == null) {
+        selectedTab = LagoonTab.AGENT
+    }
+
+    LaunchedEffect(sessionState.statusBanner) {
+        val msg = sessionState.statusBanner
+        if (!msg.isNullOrBlank()) {
+            showToast(msg)
+            sessionViewModel.consumeStatusBanner()
+        }
+    }
+
+    LaunchedEffect(agentState.feedbackMessage) {
+        val msg = agentState.feedbackMessage
+        if (!msg.isNullOrBlank()) {
+            showToast(msg)
+            agentViewModel.consumeFeedback()
         }
     }
 
@@ -243,10 +287,98 @@ fun LagoonAppShell(
             selectedTab != LagoonTab.AGENT
     }
 
-    fun showToast(message: String) {
+    val today = remember(liveState?.today) {
+        liveState?.today?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: DateFormatter.todayJakarta()
+    }
+    val todayIso = DateFormatter.toApiDate(today)
+    val selectedDate = today.plusDays(dayOffset.toLong())
+    val mappedTransactions = remember(liveState?.transactions) {
+        liveState?.transactions?.map { it.toLiveTransactionRow() } ?: emptyList()
+    }
+    val visibleTransactions = remember(mappedTransactions, selectedDate) {
+        mappedTransactions.filter { it.preview.date == selectedDate }
+    }
+    val txFocusRequesters = remember(visibleTransactions.map { it.backendId }) {
+        visibleTransactions.associate { it.backendId to FocusRequester() }
+    }
+    val upcomingAgenda = remember(liveState?.agendaEvents) {
+        liveState?.agendaEvents?.filter { it.kind != "goal" } ?: emptyList()
+    }
+    val mappedGoals = remember(liveState?.agendaEvents) {
+        liveState?.agendaEvents?.filter { it.kind == "goal" }?.map { it.toLiveGoalItem() } ?: emptyList()
+    }
+    val goalFocusRequesters = remember(mappedGoals.map { it.backendId }) {
+        mappedGoals.associate { it.backendId to FocusRequester() }
+    }
+    val recentRunIds = remember(liveState?.pendingRunId, agentState.activeRunId, username) {
+        buildList {
+            liveState?.pendingRunId?.let { add(it) }
+            addAll(appContainer.reminderManager.getRecentRunIds(username))
+        }.distinct()
+    }
+
+    val baselineChart = remember(liveState?.baselineProjection) {
+        liveState?.baselineProjection?.let(::parseDigitalTwinChart)
+    }
+    val riskBadge = computeRiskBadge(
+        hasData = liveState != null,
+        chart = agentState.activeChart ?: baselineChart,
+        hasWatchdogAlert = liveState?.watchdogAlert != null
+    )
+    val showWatchdog = liveState?.watchdogAlert != null &&
+        agentState.dismissedWatchdogVersion != liveState.version
+
+    val lessons = remember { LagoonSampleData.lessons() }
+    val reminderLabel = remember(reminderRefreshKey) {
+        if (appContainer.reminderManager.isReminderEnabled() && appContainer.reminderManager.hasNotificationPermission()) {
+            "${appContainer.reminderManager.formatReminderTime()} WIB"
+        } else if (!appContainer.reminderManager.hasNotificationPermission()) {
+            "Nonaktif"
+        } else {
+            "Belum aktif"
+        }
+    }
+    val notificationCount = remember(reminderRefreshKey, liveState?.watchdogAlert) {
+        (if (appContainer.reminderManager.isReminderEnabled()) 1 else 0) +
+            (if (liveState?.watchdogAlert != null) 1 else 0)
+    }
+    val liveBalanceRp = liveState?.actualBalanceRp ?: 0L
+    val liveAgendaSummary = remember(liveState?.agendaEvents, liveState?.watchdogAlert, liveState?.reserveRp, liveState?.version) {
+        when {
+            liveState?.watchdogAlert != null -> liveState.watchdogAlert.message
+            liveState != null -> "Cadangan minimum ${RupiahFormatter.format(liveState.reserveRp)} · ${liveState.agendaEvents.size} agenda aktif · v${liveState.version}."
+            else -> "Tarik atau tekan muat ulang untuk menyinkronkan status terbaru."
+        }
+    }
+
+    fun dismissSheetWithFocusRestore() {
+        val closing = activeSheet
+        activeSheet = null
+        if (closing is ActiveSheet.TransactionDetail) {
+            val req = lastFocusedTxId?.let { txFocusRequesters[it] }
+            scope.launch { runCatching { req?.requestFocus() } }
+        } else if (closing is ActiveSheet.GoalDetail) {
+            val req = lastFocusedGoalId?.let { goalFocusRequesters[it] }
+            scope.launch { runCatching { req?.requestFocus() } }
+        }
+    }
+
+    fun openRunHistory(runId: String) {
+        activeSheet = ActiveSheet.RunHistoryDetail(runId)
+        runDetailLoading = true
+        runDetail = null
+        runDetailError = null
         scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(message)
+            appContainer.cashflowRepository.getAgentRun(runId)
+                .onSuccess {
+                    runDetail = it
+                    runDetailLoading = false
+                }
+                .onFailure {
+                    runDetailError = "Gagal memuat riwayat analisis."
+                    runDetailLoading = false
+                }
         }
     }
 
@@ -266,19 +398,13 @@ fun LagoonAppShell(
                 LagoonTab.NOTES -> LagoonTopBar(
                     title = LagoonTab.NOTES.label,
                     trailingAction = {
-                        RoundAddButton(
-                            contentDescription = "Tambah transaksi",
-                            onClick = { activeSheet = PreviewSheet.TransactionForm }
-                        )
+                        RoundAddButton("Tambah transaksi") { activeSheet = ActiveSheet.TransactionForm }
                     }
                 )
                 LagoonTab.GOALS -> LagoonTopBar(
                     title = LagoonTab.GOALS.label,
                     trailingAction = {
-                        RoundAddButton(
-                            contentDescription = "Tambah target",
-                            onClick = { activeSheet = PreviewSheet.GoalForm }
-                        )
+                        RoundAddButton("Tambah target") { activeSheet = ActiveSheet.GoalForm }
                     }
                 )
                 LagoonTab.ACADEMY -> LagoonTopBar(
@@ -287,16 +413,12 @@ fun LagoonAppShell(
                         IconButton(
                             onClick = {
                                 bookmarked = !bookmarked
-                                showToast(
-                                    if (bookmarked) "Pelajaran ditandai" else "Penanda dihapus"
-                                )
+                                showToast(if (bookmarked) "Pelajaran ditandai" else "Penanda dihapus")
                             },
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (bookmarked) LagoonColors.NavActivePill else Color.Transparent
-                                )
+                                .background(if (bookmarked) LagoonColors.NavActivePill else Color.Transparent)
                         ) {
                             Icon(
                                 imageVector = if (bookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -310,14 +432,10 @@ fun LagoonAppShell(
                     title = LagoonTab.PROFILE.label,
                     trailingAction = {
                         IconButton(
-                            onClick = { activeSheet = PreviewSheet.ProfileEdit },
+                            onClick = { activeSheet = ActiveSheet.ProfileEdit },
                             modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Edit profil",
-                                tint = LagoonColors.Ink
-                            )
+                            Icon(Icons.Outlined.Edit, contentDescription = "Edit profil", tint = LagoonColors.Ink)
                         }
                     }
                 )
@@ -326,97 +444,136 @@ fun LagoonAppShell(
             Box(modifier = Modifier.weight(1f)) {
                 when (selectedTab) {
                     LagoonTab.AGENT -> AgentTabScreen(
-                        userQuestion = currentQuestion,
+                        workspaceState = agentState,
                         headlineAmountRp = liveBalanceRp,
                         summaryText = liveAgendaSummary,
-                        composerText = composerText,
-                        onComposerTextChange = { composerText = it },
-                        onSendQuestion = {
-                            val trimmed = composerText.trim()
-                            if (trimmed.isNotEmpty()) {
-                                currentQuestion = trimmed
-                                composerText = ""
-                                showToast(PREVIEW_NOTICE_TEXT)
-                            } else {
-                                showToast("Ketik pertanyaan terlebih dahulu.")
-                            }
+                        riskBadge = riskBadge,
+                        baselineChart = baselineChart,
+                        watchdogAlert = liveState?.watchdogAlert,
+                        showWatchdog = showWatchdog,
+                        agendaEvents = liveState?.agendaEvents ?: emptyList(),
+                        isOffline = sessionState.isOffline,
+                        lastSyncedWib = sessionState.lastSyncedWib,
+                        onComposerTextChange = agentViewModel::onComposerTextChange,
+                        onSendQuestion = { agentViewModel.submitComposer(liveState) },
+                        onOpenPurchaseCheck = { activeSheet = ActiveSheet.PurchaseCheck },
+                        onOpenTransactionForm = { activeSheet = ActiveSheet.TransactionForm },
+                        onWatchdogSolve = {
+                            if (liveState != null) agentViewModel.openConsentForWatchdog(liveState)
                         },
-                        onOpenSuggestions = { activeSheet = PreviewSheet.Suggestions },
-                        onOpenPurchaseCheck = { activeSheet = PreviewSheet.PurchaseCheck },
-                        onOpenTransactionForm = { activeSheet = PreviewSheet.TransactionForm },
+                        onWatchdogDismiss = {
+                            if (liveState != null) agentViewModel.dismissWatchdogForVersion(liveState.version)
+                        },
+                        onSelectHorizon = agentViewModel::selectHorizon,
+                        onOpenChartDetails = agentViewModel::openChartDetails,
+                        onSelectOption = agentViewModel::selectOption,
+                        onApproveOption = agentViewModel::requestApproveConfirmation,
+                        onRejectProposal = { agentViewModel.rejectProposal(liveState) },
+                        onOpenCounterSheet = agentViewModel::openCounterSheet,
+                        onRecalculateStale = agentViewModel::recalculateAfterStale,
                         topContent = {
                             LiveStateStrip(
                                 liveState = liveState,
-                                isLoading = isLoadingState,
-                                errorMessage = stateError,
-                                onRefresh = onRefreshState
+                                riskBadge = riskBadge,
+                                isLoading = sessionState.isLoadingState,
+                                errorMessage = sessionState.stateError,
+                                onRefresh = { sessionViewModel.refreshState(agentState.horizonDays) }
                             )
                         }
                     )
                     LagoonTab.NOTES -> NotesTabScreen(
                         selectedDate = selectedDate,
                         allTransactionsForDate = visibleTransactions,
-                        selectedFilter = selectedCategoryFilter,
-                        onPreviousDay = {
-                            dayOffset -= 1
-                            selectedCategoryFilter = null
-                        },
-                        onNextDay = {
-                            dayOffset += 1
-                            selectedCategoryFilter = null
-                        },
-                        onOpenDatePicker = { activeSheet = PreviewSheet.DateInfo },
+                        selectedTypeFilter = selectedTypeFilter,
+                        selectedCategoryFilter = selectedCategoryFilter,
+                        upcomingAgenda = upcomingAgenda,
+                        savedPlans = liveState?.savedPlans ?: emptyList(),
+                        recentRunIds = recentRunIds,
+                        scrollState = notesScrollState,
+                        rowFocusRequesters = txFocusRequesters,
+                        onPreviousDay = { dayOffset -= 1; selectedCategoryFilter = null },
+                        onNextDay = { dayOffset += 1; selectedCategoryFilter = null },
+                        onOpenDatePicker = { activeSheet = ActiveSheet.DateInfo },
+                        onSelectTypeFilter = { selectedTypeFilter = it },
                         onToggleCategoryFilter = { category ->
-                            selectedCategoryFilter =
-                                if (selectedCategoryFilter == category) null else category
+                            selectedCategoryFilter = if (selectedCategoryFilter == category) null else category
                         },
-                        onClearFilter = { selectedCategoryFilter = null },
-                        onOpenFilterSheet = { activeSheet = PreviewSheet.FilterSheet },
-                        onTransactionClick = { tx ->
-                            activeSheet = PreviewSheet.TransactionDetail(tx)
+                        onClearFilter = {
+                            selectedTypeFilter = TxTypeFilter.ALL
+                            selectedCategoryFilter = null
                         },
-                        onAddTransactionClick = { activeSheet = PreviewSheet.TransactionForm }
+                        onOpenFilterSheet = { activeSheet = ActiveSheet.FilterSheet },
+                        onTransactionClick = { row ->
+                            lastFocusedTxId = row.backendId
+                            activeSheet = ActiveSheet.TransactionDetail(row)
+                        },
+                        onAddTransactionClick = { activeSheet = ActiveSheet.TransactionForm },
+                        onAddAgendaClick = { activeSheet = ActiveSheet.AgendaForm },
+                        onAgendaClick = { ev -> activeSheet = ActiveSheet.AgendaDetail(ev) },
+                        onRunHistoryClick = ::openRunHistory
                     )
                     LagoonTab.GOALS -> GoalsTabScreen(
                         goals = mappedGoals,
-                        onGoalClick = { goal -> activeSheet = PreviewSheet.GoalDetail(goal) }
+                        scrollState = goalsScrollState,
+                        rowFocusRequesters = goalFocusRequesters,
+                        onGoalClick = { item ->
+                            lastFocusedGoalId = item.backendId
+                            activeSheet = ActiveSheet.GoalDetail(item)
+                        },
+                        onAddGoalClick = { activeSheet = ActiveSheet.GoalForm }
                     )
                     LagoonTab.ACADEMY -> AcademyTabScreen(
                         lessons = lessons,
-                        onLessonClick = { lesson ->
-                            activeSheet = PreviewSheet.LessonPreview(lesson)
-                        },
+                        completedLessonIds = completedLessonIds,
+                        scrollState = academyScrollState,
+                        onLessonClick = { activeLesson = it },
                         onPracticeWithAgent = {
-                            composerText = "Bisa belanja Rp200.000 hari ini?"
+                            // Draf saja di composer Tab Agen (0 panggilan AI).
+                            agentViewModel.onComposerTextChange("Bisa belanja Rp200.000 hari ini?")
                             selectedTab = LagoonTab.AGENT
                         }
                     )
                     LagoonTab.PROFILE -> ProfileTabScreen(
                         profileName = profileName,
                         isDemo = isDemo,
-                        reminderTime = reminderTime,
+                        reminderStatusLabel = reminderLabel,
+                        notificationCount = notificationCount,
                         historyEnabled = historyEnabled,
                         periodDays = periodDays,
-                        onOpenCashSettings = { activeSheet = PreviewSheet.CashSettings },
-                        onOpenCategories = { activeSheet = PreviewSheet.Categories },
-                        onOpenReminder = { activeSheet = PreviewSheet.Reminder },
+                        scrollState = profileScrollState,
+                        onOpenCashSettings = { activeSheet = ActiveSheet.CashSettings },
+                        onOpenCategories = { activeSheet = ActiveSheet.Categories },
+                        onOpenReminder = { activeSheet = ActiveSheet.Reminder },
+                        onOpenNotifications = { activeSheet = ActiveSheet.Notifications },
                         onToggleHistory = {
                             historyEnabled = !historyEnabled
-                            showToast(
-                                if (historyEnabled) "Personalisasi aktif" else "Personalisasi nonaktif"
-                            )
+                            showToast(if (historyEnabled) "Personalisasi aktif" else "Personalisasi nonaktif")
                         },
-                        onOpenPeriod = { activeSheet = PreviewSheet.Period },
-                        onOpenPrivacy = { activeSheet = PreviewSheet.PrivacyInfo },
-                        onOpenResetDemo = { activeSheet = PreviewSheet.ResetDemo },
-                        onLogout = onLogout
+                        onOpenPeriod = { activeSheet = ActiveSheet.Period },
+                        onOpenPrivacy = { activeSheet = ActiveSheet.PrivacyInfo },
+                        onOpenResetDemo = { activeSheet = ActiveSheet.ResetDemo },
+                        onLogout = sessionViewModel::logout
                     )
                 }
             }
 
             LagoonBottomBar(
                 selectedTab = selectedTab,
-                onSelectTab = { selectedTab = it }
+                onSelectTab = { tapped ->
+                    if (tapped == selectedTab) {
+                        scope.launch {
+                            when (tapped) {
+                                LagoonTab.NOTES -> notesScrollState.animateScrollTo(0)
+                                LagoonTab.GOALS -> goalsScrollState.animateScrollTo(0)
+                                LagoonTab.ACADEMY -> academyScrollState.animateScrollTo(0)
+                                LagoonTab.PROFILE -> profileScrollState.animateScrollTo(0)
+                                LagoonTab.AGENT -> Unit
+                            }
+                        }
+                    } else {
+                        selectedTab = tapped
+                    }
+                }
             )
         }
 
@@ -427,96 +584,425 @@ fun LagoonAppShell(
                 .padding(horizontal = 20.dp, vertical = 92.dp)
         )
 
+        // Gerbang Persetujuan C01 (strictly 2 tombol: Izinkan / Batal).
+        if (agentState.pendingConsentDraft != null) {
+            ConsentGateSheet(
+                onAllow = { agentViewModel.allowConsentAndRun(liveState) },
+                onCancel = agentViewModel::cancelConsent
+            )
+        }
+
+        // Modal tabel rincian Digital Twin.
+        val chartForDetails = agentState.activeChart ?: baselineChart
+        if (agentState.showChartDetailsSheet && chartForDetails != null) {
+            ChartDetailsBottomSheet(
+                chart = chartForDetails,
+                onDismiss = agentViewModel::dismissChartDetails
+            )
+        }
+
+        // Sheet Tawar balik (mencatat penolakan lalu membuka ulang Consent Gate baru).
+        if (agentState.showCounterSheet) {
+            CounterProposalSheet(
+                constraintText = agentState.counterConstraintInput,
+                onConstraintChange = agentViewModel::onCounterConstraintChange,
+                onSubmit = { agentViewModel.submitCounterProposal(liveState) },
+                onDismiss = agentViewModel::dismissCounterSheet
+            )
+        }
+
+        // Modal konfirmasi persetujuan terpisah (Setujui & simpan).
+        val pendingApproval = agentState.pendingApproval
+        if (pendingApproval != null) {
+            ApproveConfirmationDialog(
+                pending = pendingApproval,
+                actualBalanceRp = liveBalanceRp,
+                currentVersion = liveState?.version ?: pendingApproval.proposalVersion,
+                isSubmitting = agentState.isSubmittingDecision,
+                onConfirm = { agentViewModel.confirmApproveDecision(liveState) },
+                onDismiss = agentViewModel::dismissApproveConfirmation
+            )
+        }
+
+        // Pemutar storyboard animasi Academy (L02).
+        val lessonForPlayer = activeLesson
+        if (lessonForPlayer != null) {
+            AcademyPlayerSheet(
+                lesson = lessonForPlayer,
+                onMarkCompleted = { id -> completedLessonIds = completedLessonIds + id },
+                onPracticeWithAgent = {
+                    activeLesson = null
+                    agentViewModel.onComposerTextChange("Bisa belanja Rp200.000 hari ini?")
+                    selectedTab = LagoonTab.AGENT
+                },
+                onDismiss = { activeLesson = null }
+            )
+        }
+
         val currentSheet = activeSheet
         if (currentSheet != null) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
-                onDismissRequest = { activeSheet = null },
+                onDismissRequest = ::dismissSheetWithFocusRestore,
                 sheetState = sheetState,
                 containerColor = LagoonColors.ElevatedSurface,
                 shape = RoundedCornerShape(topStart = 29.dp, topEnd = 29.dp)
             ) {
-                PreviewSheetBody(
-                    sheet = currentSheet,
-                    profileName = profileName,
-                    isDemo = isDemo,
-                    liveState = liveState,
-                    periodDays = periodDays,
-                    reminderTime = reminderTime,
-                    selectedCategoryFilter = selectedCategoryFilter,
-                    onDismiss = { activeSheet = null },
-                    onToast = ::showToast,
-                    onUpdateProfileName = { profileName = it },
-                    onSelectPeriod = {
-                        periodDays = it
-                        activeSheet = null
-                        showToast("Periode acuan diubah ke $it hari.")
-                    },
-                    onSelectReminder = {
-                        reminderTime = it
-                        activeSheet = null
-                        showToast("Pengingat disimpan.")
-                    },
-                    onSelectCategoryFilter = { category ->
-                        selectedCategoryFilter = category
-                        dayOffset = 0
-                        selectedTab = LagoonTab.NOTES
-                        activeSheet = null
-                    },
-                    onResetDateToday = {
-                        dayOffset = 0
-                        selectedCategoryFilter = null
-                        activeSheet = null
-                    },
-                    onPracticeAgent = {
-                        composerText = "Bisa belanja Rp200.000 hari ini?"
-                        selectedTab = LagoonTab.AGENT
-                        activeSheet = null
-                    },
-                    onResetPreview = {
-                        activeSheet = null
-                        if (isDemo) {
-                            onResetDemoF01()
-                        } else {
-                            selectedTab = LagoonTab.AGENT
-                            dayOffset = 0
-                            selectedCategoryFilter = null
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 22.dp, end = 22.dp, bottom = 30.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = activeSheetTitle(currentSheet),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = LagoonColors.Ink,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = ::dismissSheetWithFocusRestore, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close), tint = LagoonColors.Ink)
                         }
                     }
-                )
+
+                    when (currentSheet) {
+                        ActiveSheet.PurchaseCheck -> {
+                            var amountInput by remember { mutableStateOf(LagoonSampleData.DEFAULT_CHECK_AMOUNT_RP.toString()) }
+                            var dateInput by remember { mutableStateOf(todayIso) }
+                            var err by remember { mutableStateOf<String?>(null) }
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedTextField(
+                                    value = amountInput,
+                                    onValueChange = { amountInput = it.filter(Char::isDigit); err = null },
+                                    label = { Text("Nominal belanja (Rp)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = dateInput,
+                                    onValueChange = { dateInput = it.trim(); err = null },
+                                    label = { Text("Tanggal rencana (YYYY-MM-DD)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                err?.let { LagoonNoticeBanner(it, isDanger = true) }
+                                LagoonPrimaryButton(
+                                    text = stringResource(R.string.action_continue_consent),
+                                    onClick = {
+                                        val amt = amountInput.toLongOrNull()
+                                        val validDate = runCatching { LocalDate.parse(dateInput) }.getOrNull()
+                                        when {
+                                            amt == null || amt <= 0L -> err = "Masukkan nominal lebih dari Rp0."
+                                            validDate == null || validDate.isBefore(today) -> err = "Tanggal minimal hari ini ($todayIso)."
+                                            else -> {
+                                                activeSheet = null
+                                                selectedTab = LagoonTab.AGENT
+                                                agentViewModel.openConsentForPurchaseCheck(amt, dateInput, agentState.horizonDays)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        ActiveSheet.TransactionForm -> TransactionFormSheetContent(
+                            expectedVersion = liveState?.version ?: 1,
+                            defaultDate = DateFormatter.toApiDate(selectedDate),
+                            isMutating = sessionState.isMutating,
+                            isOffline = sessionState.isOffline,
+                            onSubmit = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            }
+                        )
+
+                        is ActiveSheet.TransactionDetail -> TransactionDetailSheetContent(
+                            row = currentSheet.row,
+                            expectedVersion = liveState?.version ?: 1,
+                            isMutating = sessionState.isMutating,
+                            isOffline = sessionState.isOffline,
+                            onDelete = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            }
+                        )
+
+                        ActiveSheet.FilterSheet -> {
+                            Text("Kategori", style = MaterialTheme.typography.titleSmall, color = LagoonColors.Ink)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val opts = listOf(null) + PreviewCategory.entries
+                                opts.forEach { cat ->
+                                    FilterChip(
+                                        selected = selectedCategoryFilter == cat,
+                                        onClick = {
+                                            selectedCategoryFilter = cat
+                                            dismissSheetWithFocusRestore()
+                                        },
+                                        label = { Text(cat?.label ?: "Semua") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = LagoonColors.Primary,
+                                            selectedLabelColor = Color.White,
+                                            containerColor = LagoonColors.ChipSurface,
+                                            labelColor = LagoonColors.Ink
+                                        )
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(16.dp))
+                            LagoonSecondaryButton("Reset filter", onClick = {
+                                selectedTypeFilter = TxTypeFilter.ALL
+                                selectedCategoryFilter = null
+                                dismissSheetWithFocusRestore()
+                            })
+                        }
+
+                        ActiveSheet.DateInfo -> {
+                            Text(
+                                "Gunakan panah kiri/kanan pada header Catatan untuk melihat tanggal lain.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LagoonColors.Muted
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            LagoonPrimaryButton("Kembali ke hari ini", onClick = {
+                                dayOffset = 0
+                                selectedCategoryFilter = null
+                                dismissSheetWithFocusRestore()
+                            })
+                        }
+
+                        ActiveSheet.AgendaForm -> AgendaFormSheetContent(
+                            expectedVersion = liveState?.version ?: 1,
+                            defaultKind = "bill",
+                            defaultDate = todayIso,
+                            isMutating = sessionState.isMutating,
+                            isOffline = sessionState.isOffline,
+                            onSubmit = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            }
+                        )
+
+                        is ActiveSheet.AgendaDetail -> AgendaDetailSheetContent(
+                            event = currentSheet.event,
+                            expectedVersion = liveState?.version ?: 1,
+                            todayIso = todayIso,
+                            isMutating = sessionState.isMutating,
+                            isOffline = sessionState.isOffline,
+                            onRealize = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            },
+                            onDelete = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            }
+                        )
+
+                        ActiveSheet.GoalForm -> AgendaFormSheetContent(
+                            expectedVersion = liveState?.version ?: 1,
+                            defaultKind = "goal",
+                            defaultDate = DateFormatter.toApiDate(today.plusDays(30)),
+                            isMutating = sessionState.isMutating,
+                            isOffline = sessionState.isOffline,
+                            onSubmit = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            }
+                        )
+
+                        is ActiveSheet.GoalDetail -> GoalDetailSheetContent(
+                            item = currentSheet.item,
+                            expectedVersion = liveState?.version ?: 1,
+                            todayIso = todayIso,
+                            isMutating = sessionState.isMutating,
+                            isOffline = sessionState.isOffline,
+                            onRealize = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            },
+                            onDelete = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            }
+                        )
+
+                        is ActiveSheet.RunHistoryDetail -> RunHistoryDetailSheetContent(
+                            isLoading = runDetailLoading,
+                            detail = runDetail,
+                            errorMessage = runDetailError,
+                            onDismiss = ::dismissSheetWithFocusRestore
+                        )
+
+                        ActiveSheet.ProfileEdit -> {
+                            var nameInput by remember { mutableStateOf(profileName) }
+                            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                ProfileAvatar(size = 80.dp)
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            OutlinedTextField(
+                                value = nameInput,
+                                onValueChange = { nameInput = it },
+                                label = { Text("Nama tampilan") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            LagoonPrimaryButton("Simpan perubahan", onClick = {
+                                val trimmed = nameInput.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    profileName = trimmed
+                                    dismissSheetWithFocusRestore()
+                                    showToast("Nama tampilan diperbarui.")
+                                }
+                            })
+                        }
+
+                        ActiveSheet.CashSettings -> CashSettingsSheetContent(
+                            liveState = liveState,
+                            isMutating = sessionState.isMutating,
+                            isOffline = sessionState.isOffline,
+                            onSave = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            }
+                        )
+
+                        ActiveSheet.Categories -> {
+                            PreviewCategory.entries.forEach { category ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clickable(role = Role.Button) {
+                                            selectedCategoryFilter = if (category == PreviewCategory.PEMASUKAN) null else category
+                                            selectedTypeFilter = if (category == PreviewCategory.PEMASUKAN) TxTypeFilter.INCOME else TxTypeFilter.ALL
+                                            dayOffset = 0
+                                            selectedTab = LagoonTab.NOTES
+                                            dismissSheetWithFocusRestore()
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(category.color))
+                                    Text(category.label, style = MaterialTheme.typography.bodyMedium, color = LagoonColors.Ink, modifier = Modifier.weight(1f))
+                                }
+                                HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+                            }
+                        }
+
+                        ActiveSheet.Reminder -> ReminderOptInSheetContent(
+                            reminderManager = appContainer.reminderManager,
+                            onChanged = { msg ->
+                                reminderRefreshKey += 1
+                                dismissSheetWithFocusRestore()
+                                showToast(msg)
+                            },
+                            onDismiss = ::dismissSheetWithFocusRestore
+                        )
+
+                        ActiveSheet.Notifications -> NotificationsSheetContent(
+                            reminderManager = appContainer.reminderManager,
+                            liveState = liveState,
+                            onOpenAgent = {
+                                dismissSheetWithFocusRestore()
+                                selectedTab = LagoonTab.AGENT
+                            },
+                            onDismiss = ::dismissSheetWithFocusRestore
+                        )
+
+                        ActiveSheet.Period -> {
+                            listOf(7, 14, 30).forEach { days ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clickable(role = Role.Button) {
+                                            periodDays = days
+                                            dismissSheetWithFocusRestore()
+                                            showToast("Periode acuan diubah ke $days hari.")
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("$days hari", style = MaterialTheme.typography.bodyMedium, color = LagoonColors.Ink, modifier = Modifier.weight(1f))
+                                    if (periodDays == days) {
+                                        Icon(Icons.Outlined.Check, contentDescription = "Dipilih", tint = LagoonColors.Primary)
+                                    }
+                                }
+                                HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+                            }
+                        }
+
+                        ActiveSheet.PrivacyInfo -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    stringResource(R.string.auth_privacy_notice, AppConfig.APP_NAME),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = LagoonColors.Ink
+                                )
+                                LagoonNoticeBanner(stringResource(R.string.consent_excluded_body))
+                                LagoonPrimaryButton("Mengerti", onClick = ::dismissSheetWithFocusRestore)
+                            }
+                        }
+
+                        ActiveSheet.ResetDemo -> {
+                            Text(
+                                stringResource(R.string.dialog_reset_f01_body),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LagoonColors.Ink
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            LagoonSecondaryButton(
+                                text = stringResource(R.string.action_confirm_reset),
+                                isDanger = true,
+                                onClick = {
+                                    dismissSheetWithFocusRestore()
+                                    agentViewModel.resetOnAccountReset()
+                                    sessionViewModel.resetDemoF01()
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LagoonSecondaryButton(stringResource(R.string.action_cancel), onClick = ::dismissSheetWithFocusRestore)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun RoundAddButton(
-    contentDescription: String,
-    onClick: () -> Unit
-) {
+private fun RoundAddButton(contentDescription: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(48.dp)
-            .clickable(
-                role = Role.Button,
-                onClickLabel = contentDescription,
-                onClick = onClick
-            ),
+            .clickable(role = Role.Button, onClickLabel = contentDescription, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(LagoonColors.Primary),
+            modifier = Modifier.size(38.dp).clip(CircleShape).background(LagoonColors.Primary),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Add,
-                contentDescription = contentDescription,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
+            Icon(Icons.Outlined.Add, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -524,6 +1010,7 @@ private fun RoundAddButton(
 @Composable
 private fun LiveStateStrip(
     liveState: StateDto?,
+    riskBadge: com.cashflow.app.core.model.RiskBadgeKind,
     isLoading: Boolean,
     errorMessage: String?,
     onRefresh: () -> Unit
@@ -533,7 +1020,7 @@ private fun LiveStateStrip(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(LagoonColors.CardWhite)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         when {
             errorMessage != null && liveState == null -> {
@@ -542,21 +1029,9 @@ private fun LiveStateStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "! $errorMessage",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LagoonColors.DangerText,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = stringResource(R.string.action_retry),
-                            tint = LagoonColors.Primary
-                        )
+                    Text("! $errorMessage", style = MaterialTheme.typography.bodySmall, color = LagoonColors.DangerText, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.action_retry), tint = LagoonColors.Primary)
                     }
                 }
             }
@@ -566,16 +1041,8 @@ private fun LiveStateStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CircularProgressIndicator(
-                        color = LagoonColors.Primary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.state_loading),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LagoonColors.Muted
-                    )
+                    CircularProgressIndicator(color = LagoonColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.state_loading), style = MaterialTheme.typography.bodySmall, color = LagoonColors.Muted)
                 }
             }
             else -> {
@@ -584,34 +1051,24 @@ private fun LiveStateStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "${stringResource(R.string.strip_actual_balance)} · ${DateFormatter.formatDisplay(liveState.today)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LagoonColors.Muted
+                            )
+                            RiskBadgeChip(kind = riskBadge)
+                        }
+                        Text(RupiahFormatter.format(liveState.actualBalanceRp), style = MaterialTheme.typography.titleLarge, color = LagoonColors.Ink)
                         Text(
-                            text = "${stringResource(R.string.strip_actual_balance)} · ${DateFormatter.formatDisplay(liveState.today)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LagoonColors.Muted
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = RupiahFormatter.format(liveState.actualBalanceRp),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = LagoonColors.Ink
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${stringResource(R.string.strip_reserve)}: ${RupiahFormatter.format(liveState.reserveRp)} · ${stringResource(R.string.state_version_badge, liveState.version)}",
+                            "${stringResource(R.string.strip_reserve)}: ${RupiahFormatter.format(liveState.reserveRp)} · ${stringResource(R.string.state_version_badge, liveState.version)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = LagoonColors.Muted
                         )
                     }
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = stringResource(R.string.action_retry),
-                            tint = LagoonColors.Ink
-                        )
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.action_retry), tint = LagoonColors.Ink)
                     }
                 }
             }
@@ -619,519 +1076,23 @@ private fun LiveStateStrip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PreviewSheetBody(
-    sheet: PreviewSheet,
-    profileName: String,
-    isDemo: Boolean,
-    liveState: StateDto?,
-    periodDays: Int,
-    reminderTime: String,
-    selectedCategoryFilter: PreviewCategory?,
-    onDismiss: () -> Unit,
-    onToast: (String) -> Unit,
-    onUpdateProfileName: (String) -> Unit,
-    onSelectPeriod: (Int) -> Unit,
-    onSelectReminder: (String) -> Unit,
-    onSelectCategoryFilter: (PreviewCategory?) -> Unit,
-    onResetDateToday: () -> Unit,
-    onPracticeAgent: () -> Unit,
-    onResetPreview: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 23.dp, end = 23.dp, bottom = 32.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = sheetTitle(sheet),
-                style = MaterialTheme.typography.headlineSmall,
-                color = LagoonColors.Ink,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "Tutup",
-                    tint = LagoonColors.Ink
-                )
-            }
-        }
-
-        when (sheet) {
-            PreviewSheet.Suggestions -> {
-                LagoonDetailRow("Kategori terbesar hari ini", "Makan (Rp60.000)")
-                LagoonDetailRow("Rata-rata 7 hari tercatat", "Rp45.000")
-                Spacer(modifier = Modifier.height(14.dp))
-                LagoonNoticeBanner("Saran menggunakan data contoh lokal · belum terhubung ke server.")
-                Spacer(modifier = Modifier.height(14.dp))
-                LagoonDetailRow("1. Tinjau belanja kecil", "Hemat Rp22.000 pada kopi pagi")
-                LagoonDetailRow("2. Bandingkan anggaran", "Kurangi Rp15.000 besok")
-                LagoonDetailRow("3. Sisihkan ke target", "Rp10.000/hari = Rp70.000/minggu")
-                Spacer(modifier = Modifier.height(18.dp))
-                LagoonPrimaryButton(
-                    text = "Lihat transaksi Makan",
-                    onClick = { onSelectCategoryFilter(PreviewCategory.MAKAN) }
-                )
-            }
-
-            PreviewSheet.PurchaseCheck -> {
-                var amountInput by remember { mutableStateOf(LagoonSampleData.DEFAULT_CHECK_AMOUNT_RP.toString()) }
-                Text(
-                    text = "Masukkan nominal yang ingin kamu cek terhadap sewa besok dan cadangan minimum.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LagoonColors.Muted
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = amountInput,
-                    onValueChange = { amountInput = it.filter(Char::isDigit) },
-                    label = { Text("Nominal (Rp)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonDetailRow("Saldo aktual", RupiahFormatter.format(LagoonSampleData.DEFAULT_BALANCE_RP))
-                LagoonDetailRow("Sewa besok", "−" + RupiahFormatter.format(LagoonSampleData.DEFAULT_RENT_RP))
-                LagoonDetailRow("Cadangan minimum", RupiahFormatter.format(LagoonSampleData.DEFAULT_RESERVE_RP))
-                LagoonDetailRow("Batas aman hari ini", RupiahFormatter.format(LagoonSampleData.DEFAULT_SAFE_CAP_RP))
-                Spacer(modifier = Modifier.height(14.dp))
-                LagoonNoticeBanner(
-                    text = "Simulasi F01: belanja Rp200.000 memicu defisit −Rp50.000 pada H+1.",
-                    isDanger = true
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(
-                    text = "Kirim ke ${AppConfig.APP_NAME}",
-                    onClick = {
-                        onDismiss()
-                        onToast(PREVIEW_NOTICE_TEXT)
-                    }
-                )
-            }
-
-            PreviewSheet.TransactionForm -> {
-                var titleInput by remember { mutableStateOf("") }
-                var amountInput by remember { mutableStateOf("") }
-                OutlinedTextField(
-                    value = titleInput,
-                    onValueChange = { titleInput = it },
-                    label = { Text("Nama transaksi") },
-                    placeholder = { Text("Contoh: Makan siang") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = amountInput,
-                    onValueChange = { amountInput = it.filter(Char::isDigit) },
-                    label = { Text("Nominal (Rp)") },
-                    placeholder = { Text("Contoh: 25000") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                LagoonNoticeBanner(PREVIEW_NOTICE_TEXT)
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(
-                    text = "Simpan (Pratinjau)",
-                    onClick = {
-                        onDismiss()
-                        onToast(PREVIEW_NOTICE_TEXT)
-                    }
-                )
-            }
-
-            is PreviewSheet.TransactionDetail -> {
-                val tx = sheet.tx
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(LagoonColors.NoticeSurface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = transactionIcon(tx),
-                            contentDescription = null,
-                            tint = LagoonColors.NavActiveIcon,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(tx.title, style = MaterialTheme.typography.headlineSmall, color = LagoonColors.Ink)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        RupiahFormatter.format(tx.amountRp),
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontSize = MaterialTheme.typography.headlineLarge.fontSize
-                        ),
-                        color = LagoonColors.Ink
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                LagoonDetailRow("Jenis", if (tx.isIncome) "Pemasukan" else "Pengeluaran")
-                LagoonDetailRow("Tanggal", LagoonSampleData.formatFullDate(tx.date))
-                LagoonDetailRow("Waktu", "${tx.timeWib} WIB")
-                LagoonDetailRow("Kategori", tx.category.label)
-                LagoonDetailRow("Catatan", tx.note.ifBlank { "Tidak ada catatan" })
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(
-                    text = "Edit transaksi (Pratinjau)",
-                    onClick = {
-                        onDismiss()
-                        onToast(PREVIEW_NOTICE_TEXT)
-                    }
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                LagoonSecondaryButton(
-                    text = "Hapus transaksi (Pratinjau)",
-                    isDanger = true,
-                    onClick = {
-                        onDismiss()
-                        onToast(PREVIEW_NOTICE_TEXT)
-                    }
-                )
-            }
-
-            PreviewSheet.FilterSheet -> {
-                Text("Kategori", style = MaterialTheme.typography.titleSmall, color = LagoonColors.Ink)
-                Spacer(modifier = Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val options = listOf(null, PreviewCategory.MAKAN, PreviewCategory.TRANSPORT, PreviewCategory.BELANJA)
-                    options.forEach { category ->
-                        val label = category?.label ?: "Semua"
-                        val selected = selectedCategoryFilter == category
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectCategoryFilter(category) },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = LagoonColors.Primary,
-                                selectedLabelColor = Color.White,
-                                containerColor = LagoonColors.ChipSurface,
-                                labelColor = LagoonColors.Ink
-                            )
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(18.dp))
-                LagoonSecondaryButton(
-                    text = "Reset filter",
-                    onClick = { onSelectCategoryFilter(null) }
-                )
-            }
-
-            PreviewSheet.DateInfo -> {
-                Text(
-                    text = "Gunakan panah kiri/kanan pada header Catatan untuk melihat tanggal lain.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LagoonColors.Muted
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(
-                    text = "Kembali ke hari ini",
-                    onClick = onResetDateToday
-                )
-            }
-
-            is PreviewSheet.GoalDetail -> {
-                val goal = sheet.goal
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(LagoonColors.NoticeSurface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = goalIcon(goal.iconKind),
-                            contentDescription = null,
-                            tint = LagoonColors.NavActiveIcon,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(goal.title, style = MaterialTheme.typography.headlineSmall, color = LagoonColors.Ink)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("${goal.progressPercent}%", style = MaterialTheme.typography.displaySmall, color = LagoonColors.Ink)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                LagoonProgressTrack(
-                    progressFraction = goal.progressPercent / 100f,
-                    height = 12.dp,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                LagoonDetailRow("Terkumpul", RupiahFormatter.format(goal.savedRp))
-                LagoonDetailRow("Target tabungan", RupiahFormatter.format(goal.targetRp))
-                LagoonDetailRow("Masih kurang", RupiahFormatter.format((goal.targetRp - goal.savedRp).coerceAtLeast(0L)))
-                LagoonDetailRow("Tenggat", LagoonSampleData.formatFullDate(goal.dueDate))
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(
-                    text = "Tambah tabungan (Pratinjau)",
-                    onClick = {
-                        onDismiss()
-                        onToast(PREVIEW_NOTICE_TEXT)
-                    }
-                )
-            }
-
-            PreviewSheet.GoalForm -> {
-                var goalName by remember { mutableStateOf("") }
-                var targetInput by remember { mutableStateOf("") }
-                OutlinedTextField(
-                    value = goalName,
-                    onValueChange = { goalName = it },
-                    label = { Text("Nama target") },
-                    placeholder = { Text("Contoh: Laptop baru") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = targetInput,
-                    onValueChange = { targetInput = it.filter(Char::isDigit) },
-                    label = { Text("Target tabungan (Rp)") },
-                    placeholder = { Text("Contoh: 2000000") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                LagoonNoticeBanner(PREVIEW_NOTICE_TEXT)
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(
-                    text = "Simpan target (Pratinjau)",
-                    onClick = {
-                        onDismiss()
-                        onToast(PREVIEW_NOTICE_TEXT)
-                    }
-                )
-            }
-
-            is PreviewSheet.LessonPreview -> {
-                val lesson = sheet.lesson
-                Text(
-                    text = lesson.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = LagoonColors.Ink
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                lesson.frames.forEachIndexed { index, frame ->
-                    LagoonDetailRow("${index + 1}. ${frame.headline}", frame.body)
-                }
-                Spacer(modifier = Modifier.height(18.dp))
-                LagoonPrimaryButton(
-                    text = "Praktik dengan Agen",
-                    onClick = onPracticeAgent
-                )
-            }
-
-            PreviewSheet.ProfileEdit -> {
-                var nameInput by remember { mutableStateOf(profileName) }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    ProfileAvatar(size = 84.dp)
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    label = { Text("Nama pengguna") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(
-                    text = "Simpan perubahan",
-                    onClick = {
-                        val trimmed = nameInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onUpdateProfileName(trimmed)
-                            onDismiss()
-                            onToast("Nama profil diperbarui (lokal).")
-                        }
-                    }
-                )
-            }
-
-            PreviewSheet.CashSettings -> {
-                if (liveState != null) {
-                    LagoonDetailRow("Saldo awal", RupiahFormatter.format(liveState.openingRp))
-                    LagoonDetailRow("Saldo aktual", RupiahFormatter.format(liveState.actualBalanceRp))
-                    LagoonDetailRow("Cadangan minimum", RupiahFormatter.format(liveState.reserveRp))
-                    LagoonDetailRow("Versi rencana", "v${liveState.version}")
-                    LagoonDetailRow("Tanggal bisnis (WIB)", DateFormatter.formatDisplay(liveState.today))
-                } else {
-                    LagoonNoticeBanner(stringResource(R.string.state_loading))
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(text = "Tutup", onClick = onDismiss)
-            }
-
-            PreviewSheet.Categories -> {
-                PreviewCategory.entries.forEach { category ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp)
-                            .clickable(
-                                role = Role.Button,
-                                onClick = {
-                                    onSelectCategoryFilter(
-                                        if (category == PreviewCategory.PEMASUKAN) null else category
-                                    )
-                                }
-                            )
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(category.color)
-                        )
-                        Text(
-                            text = category.label,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = LagoonColors.Ink,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
-                }
-            }
-
-            PreviewSheet.Reminder -> {
-                var timeInput by remember { mutableStateOf(reminderTime) }
-                OutlinedTextField(
-                    value = timeInput,
-                    onValueChange = { timeInput = it },
-                    label = { Text("Waktu pengingat WIB") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                LagoonNoticeBanner("Notifikasi Android belum dihubungkan pada mode pratinjau.")
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(
-                    text = "Simpan waktu",
-                    onClick = { onSelectReminder(timeInput.ifBlank { LagoonSampleData.DEFAULT_REMINDER_TIME }) }
-                )
-            }
-
-            PreviewSheet.Period -> {
-                listOf(7, 14, 30).forEach { days ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp)
-                            .clickable(role = Role.Button, onClick = { onSelectPeriod(days) })
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "$days hari",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = LagoonColors.Ink,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (periodDays == days) {
-                            Icon(
-                                imageVector = Icons.Outlined.Check,
-                                contentDescription = "Dipilih",
-                                tint = LagoonColors.Primary
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
-                }
-            }
-
-            PreviewSheet.PrivacyInfo -> {
-                Text(
-                    text = "Pratinjau ini berjalan sepenuhnya dengan data contoh lokal tanpa mengirim data ke layanan eksternal.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LagoonColors.Ink
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LagoonNoticeBanner("Saat backend aktif, analisis ${AppConfig.CLOUD_AI_LABEL} selalu meminta persetujuan per eksekusi.")
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonPrimaryButton(text = "Mengerti", onClick = onDismiss)
-            }
-
-            PreviewSheet.ResetDemo -> {
-                Text(
-                    text = if (isDemo) {
-                        stringResource(R.string.dialog_reset_f01_body)
-                    } else {
-                        "Kembalikan seluruh filter dan tampilan ke kondisi awal?"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LagoonColors.Ink
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                LagoonSecondaryButton(
-                    text = if (isDemo) stringResource(R.string.action_confirm_reset) else "Reset sekarang",
-                    isDanger = true,
-                    onClick = onResetPreview
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                LagoonSecondaryButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = onDismiss
-                )
-            }
-        }
-    }
-}
-
-private fun sheetTitle(sheet: PreviewSheet): String = when (sheet) {
-    PreviewSheet.Suggestions -> "Saran untukmu"
-    PreviewSheet.PurchaseCheck -> "Cek rencana belanja"
-    PreviewSheet.TransactionForm -> "Catat transaksi"
-    is PreviewSheet.TransactionDetail -> "Detail transaksi"
-    PreviewSheet.FilterSheet -> "Filter transaksi"
-    PreviewSheet.DateInfo -> "Pilih tanggal"
-    is PreviewSheet.GoalDetail -> "Detail target"
-    PreviewSheet.GoalForm -> "Target baru"
-    is PreviewSheet.LessonPreview -> "${AppConfig.APP_NAME} Academy"
-    PreviewSheet.ProfileEdit -> "Edit profil"
-    PreviewSheet.CashSettings -> "Saldo dan cadangan"
-    PreviewSheet.Categories -> "Kategori transaksi"
-    PreviewSheet.Reminder -> "Pengingat harian"
-    PreviewSheet.Period -> "Periode acuan"
-    PreviewSheet.PrivacyInfo -> "Privasi data"
-    PreviewSheet.ResetDemo -> "Reset data demo?"
+private fun activeSheetTitle(sheet: ActiveSheet): String = when (sheet) {
+    ActiveSheet.PurchaseCheck -> "Cek rencana belanja"
+    ActiveSheet.TransactionForm -> "Catat transaksi"
+    is ActiveSheet.TransactionDetail -> "Detail transaksi"
+    ActiveSheet.FilterSheet -> "Filter transaksi"
+    ActiveSheet.DateInfo -> "Pilih tanggal"
+    ActiveSheet.AgendaForm -> "Tambah agenda"
+    is ActiveSheet.AgendaDetail -> "Detail agenda"
+    is ActiveSheet.GoalDetail -> "Detail target"
+    ActiveSheet.GoalForm -> "Target baru"
+    is ActiveSheet.RunHistoryDetail -> "Riwayat analisis"
+    ActiveSheet.ProfileEdit -> "Edit profil"
+    ActiveSheet.CashSettings -> "Saldo dan cadangan"
+    ActiveSheet.Categories -> "Kategori transaksi"
+    ActiveSheet.Reminder -> "Pengingat harian"
+    ActiveSheet.Notifications -> "Notifikasi"
+    ActiveSheet.Period -> "Periode acuan"
+    ActiveSheet.PrivacyInfo -> "Privasi data"
+    ActiveSheet.ResetDemo -> "Reset data demo?"
 }

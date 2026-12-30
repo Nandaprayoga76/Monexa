@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import re
 from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Any
@@ -33,6 +32,7 @@ from core.services import (
     _lock_profile,
     _to_engine_events,
     _to_engine_transactions,
+    prefers_keep_purchase,
 )
 
 CORE_TOOL_NAMES: tuple[str, ...] = (
@@ -46,11 +46,6 @@ BEHAVIOR_LOOKBACK_DAYS = 7
 MAX_TOP_CATEGORIES = 3
 MAX_RATIONALE_CHARS = 300
 SIGNED_OPTION_PREFIX = "opt_"
-
-_KEEP_PURCHASE_HINT_RE = re.compile(
-    r"(?i)\b(?:keep\s+(?:the\s+)?purchase|pertahankan\s+pembelian|jangan\s+(?:kurangi|batasi|tunda)\s+pembelian|"
-    r"tetap\s+beli|defer\s+(?:my\s+)?(?:flexible\s+)?goals?|tunda\s+(?:target|tujuan))\b"
-)
 
 TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
@@ -389,7 +384,7 @@ class AgentToolRuntime:
         purchase = engine.PurchaseCandidate(amount_rp=amount_rp, purchase_date=purchase_date)
         engine_events = _to_engine_events(events)
 
-        prefer_keep = bool(scrubbed_constraint and _KEEP_PURCHASE_HINT_RE.search(scrubbed_constraint))
+        prefer_keep = prefers_keep_purchase(scrubbed_constraint)
         resolution = engine.resolve_conflicts(
             actual_balance_rp=actual_balance_rp,
             reserve_rp=profile.reserve_rp,

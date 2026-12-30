@@ -1,8 +1,9 @@
 /**
- * Tab Profil bergaya Lagoon: identitas demo, preferensi, privasi agen, dan pengaturan aplikasi.
+ * Tab Profil (P01): identitas, preferensi, pengingat & notifikasi opt-in, privasi agen statis, dan keluar.
  */
 package com.cashflow.app.ui.screens.profile
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsNone
@@ -59,12 +61,15 @@ import com.cashflow.app.ui.theme.LagoonColors
 fun ProfileTabScreen(
     profileName: String,
     isDemo: Boolean,
-    reminderTime: String,
+    reminderStatusLabel: String,
+    notificationCount: Int,
     historyEnabled: Boolean,
     periodDays: Int,
+    scrollState: ScrollState = rememberScrollState(),
     onOpenCashSettings: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenReminder: () -> Unit,
+    onOpenNotifications: () -> Unit,
     onToggleHistory: () -> Unit,
     onOpenPeriod: () -> Unit,
     onOpenPrivacy: () -> Unit,
@@ -76,7 +81,7 @@ fun ProfileTabScreen(
         modifier = modifier
             .fillMaxSize()
             .background(LagoonColors.Background)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 22.dp, vertical = 8.dp)
     ) {
         Row(
@@ -112,10 +117,16 @@ fun ProfileTabScreen(
         SettingRow(Icons.Outlined.Payments, "Saldo dan cadangan", onClick = onOpenCashSettings)
         SettingRow(Icons.Outlined.LocalOffer, "Kategori transaksi", onClick = onOpenCategories)
         SettingRow(
-            icon = Icons.Outlined.NotificationsNone,
+            icon = Icons.Outlined.Alarm,
             label = "Pengingat harian",
-            value = reminderTime,
+            value = reminderStatusLabel,
             onClick = onOpenReminder
+        )
+        SettingRow(
+            icon = Icons.Outlined.NotificationsNone,
+            label = stringResource(R.string.notifications_title),
+            value = if (notificationCount > 0) notificationCount.toString() else null,
+            onClick = onOpenNotifications
         )
 
         SectionHeading("Privasi Agen")
@@ -146,7 +157,7 @@ fun ProfileTabScreen(
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = "Untuk saran yang lebih personal.",
+                    text = "Untuk perbandingan kebiasaan belanja.",
                     style = MaterialTheme.typography.bodySmall,
                     color = LagoonColors.Muted
                 )
@@ -160,6 +171,7 @@ fun ProfileTabScreen(
             value = "$periodDays hari",
             onClick = onOpenPeriod
         )
+        // Pernyataan statis tanpa sakelar agar izin AI per-eksekusi tidak pernah dapat dimatikan.
         SettingRow(
             icon = Icons.Outlined.Shield,
             label = "Privasi data",
@@ -236,7 +248,7 @@ private fun SettingRow(
         if (!value.isNullOrEmpty()) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = LagoonColors.Muted
             )
         }

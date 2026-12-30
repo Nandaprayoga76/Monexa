@@ -432,6 +432,7 @@ def test_plan_no_safe_options_returns_422_and_openapi_docs(client: Client) -> No
     paths = openapi_resp.json()["paths"]
     for expected_path in (
         "/api/auth/login",
+        "/api/auth/register",
         "/api/auth/refresh",
         "/api/auth/logout",
         "/api/state",
@@ -484,3 +485,166 @@ def test_fallback_plan_notice_uses_app_name(client: Client) -> None:
     expected_notice = "KasKu AI is temporarily unavailable — showing deterministic local simulation."
     assert plan["notice"] == expected_notice
     assert AgentRun.objects.get(id=plan["run_id"]).assistant_message == expected_notice
+
+
+def test_auth_register_isolated_non_demo_and_validation(client: Client) -> None:
+    mismatch = client.post(
+        "/api/auth/register",
+        data=json.dumps(
+            {
+                "username": "new_student",
+                "password": "StrongPassword123",
+                "confirm_password": "OtherPassword123",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert mismatch.status_code == 422
+    assert mismatch.json()["code"] == "PASSWORD_MISMATCH"
+
+    short_pw = client.post(
+        "/api/auth/register",
+        data=json.dumps(
+            {
+                "username": "new_student",
+                "password": "short",
+                "confirm_password": "short",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert short_pw.status_code == 422
+    assert short_pw.json()["code"] == "WEAK_PASSWORD"
+
+    created = client.post(
+        "/api/auth/register",
+        data=json.dumps(
+            {
+                "username": "new_student",
+                "password": "StrongPassword123",
+                "confirm_password": "StrongPassword123",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert created.status_code == 200, created.content
+    data = created.json()
+    assert data["user"]["username"] == "new_student"
+    assert data["user"]["is_demo"] is False
+    token = str(data["access_token"])
+
+    state_resp = client.get("/api/state", **_auth_headers(token))
+    assert state_resp.status_code == 200
+    assert state_resp.json()["actual_balance_rp"] == 0
+
+    demo_forbidden = client.post("/api/demo/reset-f01", **_auth_headers(token))
+    assert demo_forbidden.status_code == 403
+
+    duplicate = client.post(
+        "/api/auth/register",
+        data=json.dumps(
+            {
+                "username": "New_Student",
+                "password": "StrongPassword123",
+                "confirm_password": "StrongPassword123",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["code"] == "USERNAME_TAKEN"
+
+
+def test_fallback_plan_forwards_user_constraint_keep_purchase(client: Client) -> None:
+    user = _make_user("constraint_user", is_demo=False)
+    AccountProfile.objects.filter(user=user).update(opening_rp=500_000, reserve_rp=100_000, version=1)
+    today = engine.today_jakarta()
+    AgendaEvent.objects.create(
+        user=user,
+        kind="bill",
+        title="Fixed Bill",
+        amount_rp=200_000,
+        due_date=today + timedelta(days=1),
+        priority=5,
+        recurrence="none",
+    )
+    goal = AgendaEvent.objects.create(
+        user=user,
+        kind="goal",
+        title="Flexible Goal",
+        amount_rp=250_000,
+        due_date=today + timedelta(days=2),
+        priority=1,
+        recurrence="none",
+    )
+    token = str(_login(client, "constraint_user")["access_token"])
+
+    resp = client.post(
+        "/api/plan",
+        data=json.dumps(
+            {
+                "amount_rp": 200_000,
+                "purchase_date": today.isoformat(),
+                "horizon_days": 14,
+                "expected_version": 1,
+                "user_constraint": "Pertahankan pembelian Rp200.000, tunda target fleksibel saja",
+            }
+        ),
+        content_type="application/json",
+        **_auth_headers(token),
+    )
+    assert resp.status_code == 200, resp.content
+    options = resp.json()["options"]
+    assert len(options) >= 1
+    assert options[0]["action_type"] == "keep"
+    assert str(goal.id) in options[0]["deferred_goal_ids"]
+
+
+def test_decision_cross_midnight_wib_returns_409_not_500(client: Client) -> None:
+    user = _make_user("midnight_user", is_demo=False)
+    AccountProfile.objects.filter(user=user).update(opening_rp=500_000, reserve_rp=100_000, version=1)
+    yesterday = (engine.today_jakarta() - timedelta(days=1)).isoformat()
+    run = AgentRun.objects.create(
+        user=user,
+        state_version=1,
+        goal_text="Buy item yesterday",
+        mode="local_fallback",
+        status="completed",
+    )
+    proposal = Proposal.objects.create(
+        run=run,
+        user=user,
+        state_version=1,
+        options_json=[
+            {
+                "option_id": "opt_past_123",
+                "action_type": "cap",
+                "purchase_amount_rp": 50_000,
+                "purchase_date": yesterday,
+                "deferred_goal_ids": [],
+                "projection": {"horizon_days": 14},
+            }
+        ],
+        status="pending",
+        expires_at=engine.utc_now() + timedelta(minutes=25),
+    )
+    token = str(_login(client, "midnight_user")["access_token"])
+
+    resp = client.post(
+        "/api/decision",
+        data=json.dumps(
+            {
+                "proposal_id": str(proposal.id),
+                "proposal_version": 1,
+                "expected_version": 1,
+                "option_id": "opt_past_123",
+                "decision": "approve",
+            }
+        ),
+        content_type="application/json",
+        **_auth_headers(token, idempotency_key=f"midnight-{uuid.uuid4()}"),
+    )
+    assert resp.status_code == 409, resp.content
+    assert resp.json()["code"] == "PROPOSAL_EXPIRED"
+    proposal.refresh_from_db()
+    assert proposal.status == "expired"

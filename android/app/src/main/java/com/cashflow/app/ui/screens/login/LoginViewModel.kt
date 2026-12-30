@@ -1,5 +1,5 @@
 /**
- * ViewModel MVVM untuk alur Sambutan, Masuk, akun demo terisolasi, dan reset F01.
+ * ViewModel MVVM untuk alur Sambutan, Masuk, Daftar terisolasi, akun demo, dan reset F01.
  */
 package com.cashflow.app.ui.screens.login
 
@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.cashflow.app.core.config.AppConfig
+import com.cashflow.app.core.model.parseApiError
 import com.cashflow.app.data.repository.AuthRepository
 import com.cashflow.app.data.repository.CashflowRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,13 @@ import retrofit2.HttpException
 private const val INVALID_CREDENTIALS_MESSAGE = "Periksa nama pengguna dan kata sandi."
 private const val NETWORK_ERROR_MESSAGE = "Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi."
 private const val RESET_DEMO_FAILED_MESSAGE = "Gagal mereset data sintetis F01. Periksa koneksi lalu coba lagi."
+private const val ERROR_USERNAME_SHORT = "Nama pengguna minimal 3 karakter (huruf, angka, titik, garis bawah, atau tanda hubung)."
+private const val ERROR_PASSWORD_SHORT = "Kata sandi minimal 8 karakter."
+private const val ERROR_PASSWORD_MISMATCH = "Konfirmasi kata sandi tidak cocok."
+private const val ERROR_USERNAME_TAKEN = "Nama pengguna sudah digunakan."
+private const val MIN_USERNAME_LEN = 3
+private const val MIN_PASSWORD_LEN = 8
+private val USERNAME_ALLOWED_RE = Regex("^[A-Za-z0-9_.-]+$")
 
 class LoginViewModel(
     private val authRepository: AuthRepository,
@@ -34,23 +42,81 @@ class LoginViewModel(
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
 
     fun openLoginForm() {
-        _uiState.update { it.copy(mode = AuthMode.LOGIN_FORM, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                mode = AuthMode.LOGIN_FORM,
+                errorMessage = null,
+                usernameError = null,
+                passwordError = null,
+                confirmPasswordError = null
+            )
+        }
+    }
+
+    fun openRegisterForm() {
+        _uiState.update {
+            it.copy(
+                mode = AuthMode.REGISTER_FORM,
+                errorMessage = null,
+                sessionExpiredMessage = null,
+                usernameError = null,
+                passwordError = null,
+                confirmPasswordError = null
+            )
+        }
     }
 
     fun backToWelcome() {
-        _uiState.update { it.copy(mode = AuthMode.WELCOME, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                mode = AuthMode.WELCOME,
+                errorMessage = null,
+                usernameError = null,
+                passwordError = null,
+                confirmPasswordError = null
+            )
+        }
     }
 
     fun onUsernameChange(value: String) {
-        _uiState.update { it.copy(username = value, errorMessage = null, sessionExpiredMessage = null) }
+        _uiState.update {
+            it.copy(
+                username = value,
+                usernameError = null,
+                errorMessage = null,
+                sessionExpiredMessage = null
+            )
+        }
     }
 
     fun onPasswordChange(value: String) {
-        _uiState.update { it.copy(password = value, errorMessage = null, sessionExpiredMessage = null) }
+        _uiState.update {
+            it.copy(
+                password = value,
+                passwordError = null,
+                confirmPasswordError = null,
+                errorMessage = null,
+                sessionExpiredMessage = null
+            )
+        }
+    }
+
+    fun onConfirmPasswordChange(value: String) {
+        _uiState.update {
+            it.copy(
+                confirmPassword = value,
+                confirmPasswordError = null,
+                errorMessage = null
+            )
+        }
     }
 
     fun togglePasswordVisibility() {
         _uiState.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
+    }
+
+    fun toggleConfirmPasswordVisibility() {
+        _uiState.update { it.copy(isConfirmPasswordVisible = !it.isConfirmPasswordVisible) }
     }
 
     fun openDemoSheet() {
@@ -108,6 +174,86 @@ class LoginViewModel(
                                 NETWORK_ERROR_MESSAGE
                             }
                         )
+                    }
+                }
+        }
+    }
+
+    fun register() {
+        val current = _uiState.value
+        if (current.isLoading) return
+        val trimmedUser = current.username.trim()
+        val usernameErr = if (trimmedUser.length < MIN_USERNAME_LEN || !USERNAME_ALLOWED_RE.matches(trimmedUser)) {
+            ERROR_USERNAME_SHORT
+        } else {
+            null
+        }
+        val passwordErr = if (current.password.length < MIN_PASSWORD_LEN) {
+            ERROR_PASSWORD_SHORT
+        } else {
+            null
+        }
+        val confirmErr = if (current.confirmPassword != current.password) {
+            ERROR_PASSWORD_MISMATCH
+        } else {
+            null
+        }
+        if (usernameErr != null || passwordErr != null || confirmErr != null) {
+            _uiState.update {
+                it.copy(
+                    usernameError = usernameErr,
+                    passwordError = passwordErr,
+                    confirmPasswordError = confirmErr,
+                    errorMessage = null
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    usernameError = null,
+                    passwordError = null,
+                    confirmPasswordError = null,
+                    errorMessage = null
+                )
+            }
+            authRepository.register(trimmedUser, current.password, current.confirmPassword)
+                .onSuccess { user ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            authenticated = AuthenticatedPayload(user = user)
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    val parsed = parseApiError(error)
+                    when (parsed.code) {
+                        "USERNAME_TAKEN" -> _uiState.update {
+                            it.copy(isLoading = false, usernameError = ERROR_USERNAME_TAKEN)
+                        }
+                        "INVALID_USERNAME" -> _uiState.update {
+                            it.copy(isLoading = false, usernameError = ERROR_USERNAME_SHORT)
+                        }
+                        "WEAK_PASSWORD" -> _uiState.update {
+                            it.copy(isLoading = false, passwordError = ERROR_PASSWORD_SHORT)
+                        }
+                        "PASSWORD_MISMATCH" -> _uiState.update {
+                            it.copy(isLoading = false, confirmPasswordError = ERROR_PASSWORD_MISMATCH)
+                        }
+                        else -> _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = if (parsed.statusCode != null) {
+                                    parsed.detail ?: NETWORK_ERROR_MESSAGE
+                                } else {
+                                    NETWORK_ERROR_MESSAGE
+                                }
+                            )
+                        }
                     }
                 }
         }

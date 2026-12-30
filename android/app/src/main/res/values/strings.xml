@@ -11,17 +11,25 @@
     <string name="nav_academy">Academy</string>
     <string name="nav_profil">Profil</string>
 
-    <!-- Sambutan & Masuk -->
+    <!-- Sambutan & Masuk / Daftar -->
     <string name="welcome_headline">Kenali kebiasaan belanjamu.</string>
     <string name="action_login">Masuk</string>
+    <string name="action_register">Daftar</string>
+    <string name="action_create_account">Buat akun</string>
     <string name="action_try_demo">Coba akun demo</string>
     <string name="auth_username_label">Nama pengguna</string>
     <string name="auth_username_hint">Masukkan nama pengguna</string>
     <string name="auth_password_label">Kata sandi</string>
     <string name="auth_password_hint">Masukkan kata sandi</string>
+    <string name="auth_confirm_password_label">Konfirmasi kata sandi</string>
+    <string name="auth_confirm_password_hint">Ulangi kata sandi</string>
     <string name="auth_privacy_notice">%1$s tidak terhubung ke bank dan tidak menyimpan saldo rekening aslimu. Aplikasi hanya menyimpan catatan, agenda, dan skenario simulasi yang kamu masukkan. Setiap analisis AI memerlukan izin baru darimu.</string>
     <string name="auth_error_invalid">Periksa nama pengguna dan kata sandi.</string>
     <string name="auth_error_session_expired">Sesi berakhir. Silakan masuk kembali.</string>
+    <string name="auth_error_username_short">Nama pengguna minimal 3 karakter (huruf, angka, titik, garis bawah, atau tanda hubung).</string>
+    <string name="auth_error_password_short">Kata sandi minimal 8 karakter.</string>
+    <string name="auth_error_password_mismatch">Konfirmasi kata sandi tidak cocok.</string>
+    <string name="auth_error_username_taken">Nama pengguna sudah digunakan.</string>
     <string name="auth_demo_sheet_title">Pilih akun demo</string>
     <string name="auth_demo_f01_label">demo_f01 (Skenario F01)</string>
     <string name="auth_demo_b_label">demo_b (Akun isolasi B)</string>
@@ -113,4 +121,58 @@
     <!-- TalkBack Accessibility Labels -->
     <string name="a11y_ledger_row">%1$s, Rp%2$s, ketuk untuk detail</string>
     <string name="a11y_goal_row">%1$s, %2$d persen, ketuk untuk detail</string>
+
+    <!-- Eksekusi, Grafik & Negosiasi Tambahan -->
+    <string name="horizon_option_days">%1$d hari</string>
+    <string name="action_close">Tutup</string>
+    <string name="no_safe_options_title">Belum ada opsi aman</string>
+    <string name="option_preview_active">Pratinjau lintasan aman aktif</string>
+    <string name="counter_sheet_title">Tawar balik rencana</string>
+    <string name="counter_input_label">Kendala atau preferensimu</string>
+    <string name="counter_input_hint">Contoh: Pertahankan pembelian Rp200.000, tunda target fleksibel saja</string>
+    <string name="action_continue_consent">Lanjut ke izin analisis</string>
+    <string name="chart_details_title">Rincian proyeksi harian</string>
+    <string name="agent_fallback_notice_title">Simulasi lokal deterministik</string>
+    <string name="agent_offline_badge">Offline</string>
+    <string name="confirm_action_title">Simpan rencana %1$s?</string>
+    <string name="confirm_plan_body">Rencana akan disimpan (versi v%1$d → v%2$d). Saldo aktual Rp%3$s dan transaksi tercatat tidak berubah.</string>
+    <string name="decision_plan_saved_message">Rencana disimpan. Saldo aktual tetap Rp%1$s.</string>
+    <string name="tool_scope_guard">Permintaan di luar cakupan perencanaan arus kas</string>
+    <string name="tool_local_fallback">Menjalankan simulasi lokal deterministik</string>
+
+    <!-- Catatan, Goals & Riwayat -->
+    <string name="notes_filtered_total">Total hasil filter</string>
+    <string name="notes_expense_total">Total pengeluaran</string>
+    <string name="notes_income_total">Total pemasukan</string>
+    <string name="notes_filter_all">Semua</string>
+    <string name="notes_filter_expense">Pengeluaran</string>
+    <string name="notes_filter_income">Pemasukan</string>
+    <string name="notes_section_agenda">Agenda mendatang</string>
+    <string name="notes_section_saved_plans">Rencana tersimpan</string>
+    <string name="notes_section_run_history">Riwayat analisis agen</string>
+    <string name="action_realize">Realisasi</string>
+    <string name="action_delete">Hapus</string>
+    <string name="error_already_realized">Agenda ini sudah direalisasikan.</string>
+    <string name="goals_add_action">Tambah target</string>
+    <string name="goals_mark_achieved">Tandai tercapai</string>
+
+    <!-- Academy (L01 / L02) -->
+    <string name="academy_animation_preview_badge">Pratinjau animasi</string>
+    <string name="academy_transcript_title">Transkrip materi</string>
+    <string name="academy_reduce_motion">Kurangi animasi</string>
+    <string name="academy_exercise_title">Latihan cepat F01</string>
+    <string name="academy_exercise_question">Berapa yang bisa dipakai tanpa mengurangi cadangan?</string>
+    <string name="academy_exercise_correct">Tepat! Rp500.000 dikurangi sewa Rp350.000 dan cadangan Rp100.000 menyisakan Rp50.000 yang aman dipakai hari ini.</string>
+    <string name="academy_exercise_wrong">Belum tepat. Coba kurangi saldo Rp500.000 dengan sewa besok Rp350.000 dan cadangan Rp100.000.</string>
+
+    <!-- Profil & Notifikasi Opt-In (N01 / N02) -->
+    <string name="reminder_optin_body">%1$s bisa mengingatkanmu mencatat transaksi. Kamu bisa mengubah waktunya kapan saja.</string>
+    <string name="action_enable_reminder">Aktifkan pengingat</string>
+    <string name="reminder_disabled_status">Notifikasi nonaktif</string>
+    <string name="action_open_settings">Buka pengaturan</string>
+    <string name="notifications_title">Notifikasi</string>
+    <string name="notifications_empty">Belum ada pemberitahuan</string>
+    <string name="notif_daily_body">Ada transaksi yang belum kamu catat hari ini?</string>
+    <string name="notif_risk_title">Tinjau rencana hari ini</string>
+    <string name="notif_risk_body">Ada perubahan yang perlu kamu cek di %1$s.</string>
 </resources>

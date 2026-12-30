@@ -21,6 +21,13 @@ data class LoginRequestDto(
 )
 
 @Serializable
+data class RegisterRequestDto(
+    val username: String,
+    val password: String,
+    @SerialName("confirm_password") val confirmPassword: String
+)
+
+@Serializable
 data class RefreshRequestDto(
     @SerialName("refresh_token") val refreshToken: String
 )

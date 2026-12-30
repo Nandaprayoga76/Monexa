@@ -16,12 +16,16 @@ private val INDONESIA_SYMBOLS = DecimalFormatSymbols(Locale.forLanguageTag("id-I
 
 object RupiahFormatter {
     fun format(amountRp: Long): String {
-        val formatter = DecimalFormat("#,##0", INDONESIA_SYMBOLS)
-        val formattedAbs = formatter.format(abs(amountRp))
+        val formattedAbs = formatDigits(abs(amountRp))
         return if (amountRp < 0L) {
             "$MINUS_SIGN$RUPIAH_PREFIX$formattedAbs"
         } else {
             "$RUPIAH_PREFIX$formattedAbs"
         }
+    }
+
+    fun formatDigits(amountRp: Long): String {
+        val formatter = DecimalFormat("#,##0", INDONESIA_SYMBOLS)
+        return formatter.format(abs(amountRp))
     }
 }
