@@ -17,6 +17,7 @@ import scrubber
 MAX_GOAL_TEXT_CHARS = 500
 MAX_USER_CONSTRAINT_CHARS = 500
 MAX_ASSISTANT_MESSAGE_CHARS = 600
+MAX_PARSED_AMOUNT_RP = (1 << 63) - 1
 
 VALID_ENVELOPE_STATUSES = frozenset(
     {"proposal_ready", "no_safe_options", "needs_clarification", "out_of_scope"}
@@ -97,8 +98,14 @@ _OUTPUT_FORBIDDEN_TOKENS_RE = re.compile(
     r"|\bgemini(?:-[a-z0-9.]+)?\b"
     r"|\bopenai\b"
     r"|\banthropic\b"
+    r"|\bclaude(?:-[a-z0-9.]+)?\b"
+    r"|\bllama(?:-[a-z0-9.]+)?\b"
+    r"|\bmistral(?:-[a-z0-9.]+)?\b"
     r"|\bgpt-[a-z0-9.]+\b"
     r"|\bgoogle-genai\b"
+    r"|\bsk-[a-z0-9_-]{16,}\b"
+    r"|\bAIza[0-9A-Za-z_-]{20,}\b"
+    r"|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
     r"|\bapi[_ -]?key\b"
     r"|\bdjango[_ -]?secret(?:[_ -]?key)?\b"
     r"|\bjwt[_ -]?secret(?:[_ -]?key)?\b"
@@ -273,10 +280,12 @@ def _parse_number_token(number_str: str, unit: str | None) -> int | None:
             if "." in normalized:
                 whole, frac = normalized.split(".", 1)
                 frac_padded = (frac + "000")[:3]
-                return int(whole or "0") * 1000 + int(frac_padded)
-            return int(normalized) * 1000
+                value = int(whole or "0") * 1000 + int(frac_padded)
+            else:
+                value = int(normalized) * 1000
         except ValueError:
             return None
+        return value if 0 < value <= MAX_PARSED_AMOUNT_RP else None
     if unit_norm in ("jt", "juta"):
         normalized = cleaned.replace(",", ".")
         if normalized.count(".") > 1:
@@ -285,16 +294,18 @@ def _parse_number_token(number_str: str, unit: str | None) -> int | None:
             if "." in normalized:
                 whole, frac = normalized.split(".", 1)
                 frac_padded = (frac + "000000")[:6]
-                return int(whole or "0") * 1_000_000 + int(frac_padded)
-            return int(normalized) * 1_000_000
+                value = int(whole or "0") * 1_000_000 + int(frac_padded)
+            else:
+                value = int(normalized) * 1_000_000
         except ValueError:
             return None
+        return value if 0 < value <= MAX_PARSED_AMOUNT_RP else None
 
     digits_only = re.sub(r"[.,]", "", cleaned)
     if not digits_only.isdigit():
         return None
     value = int(digits_only)
-    return value if value > 0 else None
+    return value if 0 < value <= MAX_PARSED_AMOUNT_RP else None
 
 
 def extract_purchase_intent_deterministic(

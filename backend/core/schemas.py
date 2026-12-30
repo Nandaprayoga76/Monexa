@@ -8,6 +8,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, Field
 
+BIGINT_MIN = -(1 << 63)
+BIGINT_MAX = (1 << 63) - 1
+MAX_CATEGORY_CHARS = 64
+MAX_TITLE_CHARS = 200
+MAX_NOTE_CHARS = 1000
+MAX_CONSTRAINT_CHARS = 500
+
 TxType = Literal["income", "expense"]
 EventKind = Literal["bill", "essential", "goal", "income_fixed", "income_uncertain"]
 RecurrenceType = Literal["none", "daily", "weekly", "monthly"]
@@ -28,6 +35,8 @@ def _reject_bool_int(value: Any) -> Any:
         raise ValueError("Boolean value is not allowed for integer fields.")
     if isinstance(value, float):
         raise ValueError("Floating-point value is not allowed for integer Rupiah fields.")
+    if isinstance(value, int) and not (BIGINT_MIN <= value <= BIGINT_MAX):
+        raise ValueError("Integer value exceeds PostgreSQL BIGINT bounds.")
     return value
 
 
@@ -138,9 +147,9 @@ class MutateIn(BaseModel):
     # Kolom opsional untuk add_transaction / realize_agenda_event.
     tx_type: TxType | None = None
     amount_rp: StrictIntField | None = None
-    category: str | None = None
+    category: str | None = Field(default=None, max_length=MAX_CATEGORY_CHARS)
     tx_date: date | None = None
-    note: str | None = None
+    note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
     # Kolom opsional untuk delete_transaction.
     transaction_id: UUID | None = None
     # Kolom opsional untuk update_profile.
@@ -149,7 +158,7 @@ class MutateIn(BaseModel):
     # Kolom opsional untuk add_agenda_event / delete_agenda_event / realize_agenda_event.
     agenda_event_id: UUID | None = None
     kind: EventKind | None = None
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_TITLE_CHARS)
     due_date: date | None = None
     priority: StrictIntField | None = None
     recurrence: RecurrenceType | None = None
@@ -172,7 +181,7 @@ class PlanIn(BaseModel):
     purchase_date: date
     horizon_days: StrictIntField = 14
     expected_version: StrictIntField
-    user_constraint: str | None = None
+    user_constraint: str | None = Field(default=None, max_length=MAX_CONSTRAINT_CHARS)
 
 
 class PlanOut(BaseModel):

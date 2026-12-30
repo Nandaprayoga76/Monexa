@@ -33,7 +33,7 @@ from core.llm.registry import get_default_router
 from core.llm.router import LLMRouter
 from core.llm.types import AllProvidersUnavailableError, CanonicalMessage
 from core.models import AgendaEvent, AgentRun, Proposal, Transaction, User
-from core.schemas import AgentRunCreateIn
+from core.schemas import BIGINT_MAX, AgentRunCreateIn
 from core.services import (
     DEFAULT_HORIZON_DAYS,
     PROPOSAL_TTL_MINUTES,
@@ -569,11 +569,13 @@ def start_agent_run(
             f"horizon_days must be one of {engine.ALLOWED_HORIZONS}.",
         )
 
-    if payload.purchase_amount_rp is not None and payload.purchase_amount_rp <= 0:
+    if payload.purchase_amount_rp is not None and (
+        payload.purchase_amount_rp <= 0 or payload.purchase_amount_rp > BIGINT_MAX
+    ):
         raise ApiError(
             422,
             "VALIDATION_ERROR",
-            "purchase_amount_rp must be a positive integer.",
+            "purchase_amount_rp must be a positive integer within BIGINT bounds.",
         )
 
     today = engine.today_jakarta()

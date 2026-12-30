@@ -14,7 +14,9 @@ from typing import Any
 import jwt
 import pytest
 from django.conf import settings
-from django.test import Client
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import Client, override_settings
 from pydantic import ValidationError
 
 import engine
@@ -35,12 +37,14 @@ PROD_TEST_SECRET = "qa-production-test-secret-key-at-least-32-bytes"
 REQUIRED_DAY2_ROUTES: tuple[tuple[str, str, bool, bool], ...] = (
     # (path, method, requires_bearer, requires_idempotency_key)
     ("/api/auth/login", "post", False, False),
+    ("/api/auth/register", "post", False, False),
     ("/api/auth/refresh", "post", False, False),
     ("/api/auth/logout", "post", True, False),
     ("/api/state", "get", True, False),
     ("/api/mutate", "post", True, True),
     ("/api/plan", "post", True, False),
     ("/api/decision", "post", True, True),
+    ("/api/agent/runs", "post", True, False),
 )
 
 
@@ -616,3 +620,188 @@ def test_validation_integrity_422_boundaries(client: Client) -> None:
     )
     assert fake_opt_id.status_code == 422
     assert fake_opt_id.json()["code"] == "INVALID_OPTION"
+
+
+@pytest.mark.django_db
+def test_boundary_lengths_and_bigint_overflow_return_422_never_500(client: Client) -> None:
+    """Pastikan input melebihi batas VARCHAR/BIGINT PostgreSQL mengembalikan 422 bersih, bukan 500."""
+    _make_user("boundary_user", is_demo=True)
+    token = str(_login(client, "boundary_user")["access_token"])
+    _post_json(client, "/api/demo/reset-f01", token=token)
+    today = engine.today_jakarta().isoformat()
+    over_bigint = 1 << 63
+    under_bigint = -(1 << 63) - 1
+
+    bad_mutations: list[dict[str, Any]] = [
+        {
+            "operation": "add_agenda_event",
+            "expected_version": 1,
+            "kind": "goal",
+            "title": "x" * 201,
+            "amount_rp": 50_000,
+            "due_date": today,
+        },
+        {
+            "operation": "add_transaction",
+            "expected_version": 1,
+            "tx_type": "expense",
+            "amount_rp": 50_000,
+            "category": "c" * 65,
+            "tx_date": today,
+        },
+        {
+            "operation": "add_transaction",
+            "expected_version": 1,
+            "tx_type": "expense",
+            "amount_rp": 50_000,
+            "note": "n" * 1001,
+            "tx_date": today,
+        },
+        {
+            "operation": "add_transaction",
+            "expected_version": 1,
+            "tx_type": "expense",
+            "amount_rp": over_bigint,
+            "tx_date": today,
+        },
+        {
+            "operation": "update_profile",
+            "expected_version": 1,
+            "opening_rp": under_bigint,
+        },
+    ]
+    for idx, payload in enumerate(bad_mutations):
+        resp = _post_json(
+            client,
+            "/api/mutate",
+            payload,
+            token=token,
+            idempotency_key=f"bound-mut-{idx}-{uuid.uuid4()}",
+        )
+        assert resp.status_code == 422, f"Expected 422 for {payload}, got {resp.status_code}"
+
+    for plan_payload in (
+        {
+            "amount_rp": 200_000,
+            "purchase_date": today,
+            "horizon_days": 14,
+            "expected_version": 1,
+            "user_constraint": "u" * 501,
+        },
+        {
+            "amount_rp": over_bigint,
+            "purchase_date": today,
+            "horizon_days": 14,
+            "expected_version": 1,
+        },
+    ):
+        resp = _post_json(client, "/api/plan", plan_payload, token=token)
+        assert resp.status_code == 422, f"Expected 422 for plan {plan_payload}, got {resp.status_code}"
+
+    run_resp = _post_json(
+        client,
+        "/api/agent/runs",
+        {
+            "goal_text": "Cek belanja besar",
+            "llm_consent": True,
+            "expected_version": 1,
+            "horizon_days": 14,
+            "purchase_amount_rp": over_bigint,
+            "purchase_date": today,
+        },
+        token=token,
+    )
+    assert run_resp.status_code == 422
+
+
+@pytest.mark.django_db
+def test_register_rejects_whitespace_password_and_ignores_is_demo_flag(client: Client) -> None:
+    ws_resp = _post_json(
+        client,
+        "/api/auth/register",
+        {
+            "username": "ws_user",
+            "password": "        ",
+            "confirm_password": "        ",
+        },
+    )
+    assert ws_resp.status_code == 422
+    assert ws_resp.json()["code"] == "WEAK_PASSWORD"
+
+    spoof_resp = _post_json(
+        client,
+        "/api/auth/register",
+        {
+            "username": "spoof_demo_user",
+            "password": "StrongPassword123",
+            "confirm_password": "StrongPassword123",
+            "is_demo": True,
+        },
+    )
+    assert spoof_resp.status_code == 200, spoof_resp.content
+    data = spoof_resp.json()
+    assert data["user"]["is_demo"] is False
+    demo_resp = _post_json(client, "/api/demo/reset-f01", token=str(data["access_token"]))
+    assert demo_resp.status_code == 403
+
+
+@pytest.mark.django_db
+def test_idempotency_replay_returns_cached_200_even_after_version_increment(client: Client) -> None:
+    _make_user("replay_user", is_demo=True)
+    token = str(_login(client, "replay_user")["access_token"])
+    _post_json(client, "/api/demo/reset-f01", token=token)
+
+    mut_key = f"replay-mut-{uuid.uuid4()}"
+    mut_payload = {"operation": "update_profile", "expected_version": 1, "reserve_rp": 110_000}
+    first_mut = _post_json(client, "/api/mutate", mut_payload, token=token, idempotency_key=mut_key)
+    replay_mut = _post_json(client, "/api/mutate", mut_payload, token=token, idempotency_key=mut_key)
+    assert first_mut.status_code == 200 and first_mut.json()["version"] == 2
+    assert replay_mut.status_code == 200 and replay_mut.json() == first_mut.json()
+
+    plan = _create_f01_plan(client, token, expected_version=2)
+    dec_key = f"replay-dec-{uuid.uuid4()}"
+    dec_payload = {
+        "proposal_id": plan["proposal_id"],
+        "proposal_version": 2,
+        "expected_version": 2,
+        "option_id": plan["options"][0]["option_id"],
+        "decision": "approve",
+    }
+    first_dec = _post_json(client, "/api/decision", dec_payload, token=token, idempotency_key=dec_key)
+    replay_dec = _post_json(client, "/api/decision", dec_payload, token=token, idempotency_key=dec_key)
+    assert first_dec.status_code == 200 and first_dec.json()["version"] == 3
+    assert replay_dec.status_code == 200 and replay_dec.json() == first_dec.json()
+
+
+@pytest.mark.django_db
+def test_seed_demo_users_production_guard_and_password_rotation(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DEMO_F01_PASSWORD", raising=False)
+    monkeypatch.delenv("DEMO_B_PASSWORD", raising=False)
+    with override_settings(IS_PRODUCTION=True):
+        with pytest.raises(CommandError):
+            call_command("seed_demo_users")
+
+    monkeypatch.setenv("DEMO_F01_PASSWORD", "InitialDemoPass123!")
+    monkeypatch.setenv("DEMO_B_PASSWORD", "InitialDemoBPass123!")
+    call_command("seed_demo_users")
+    assert _post_json(
+        client,
+        "/api/auth/login",
+        {"username": "demo_f01", "password": "InitialDemoPass123!"},
+    ).status_code == 200
+
+    monkeypatch.setenv("DEMO_F01_PASSWORD", "RotatedDemoPass456!")
+    call_command("seed_demo_users")
+    assert _post_json(
+        client,
+        "/api/auth/login",
+        {"username": "demo_f01", "password": "InitialDemoPass123!"},
+    ).status_code == 401
+    assert _post_json(
+        client,
+        "/api/auth/login",
+        {"username": "demo_f01", "password": "RotatedDemoPass456!"},
+    ).status_code == 200

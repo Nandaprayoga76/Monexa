@@ -28,7 +28,7 @@ from core.models import (
     Transaction,
     User,
 )
-from core.schemas import DecisionIn, MutateIn, PlanIn, RegisterIn
+from core.schemas import BIGINT_MAX, BIGINT_MIN, DecisionIn, MutateIn, PlanIn, RegisterIn
 
 F01_OPENING_RP = 500_000
 F01_RESERVE_RP = 100_000
@@ -61,7 +61,15 @@ def _format_rp(amount_rp: int) -> str:
 
 
 def _lock_profile(user: User) -> AccountProfile:
-    AccountProfile.objects.get_or_create(user=user)
+    profile = AccountProfile.objects.select_for_update().filter(user=user).first()
+    if profile is not None:
+        return profile
+    # Savepoint mencegah race condition saat inisialisasi profil pertama kali di PostgreSQL.
+    try:
+        with transaction.atomic():
+            AccountProfile.objects.create(user=user)
+    except IntegrityError:
+        pass
     return AccountProfile.objects.select_for_update().get(user=user)
 
 
@@ -255,6 +263,8 @@ def _require_positive_int(value: int | None, field: str) -> int:
             raise ValueError
     except ValueError as exc:
         raise ApiError(422, "VALIDATION_ERROR", f"{field} must be a positive integer.") from exc
+    if value > BIGINT_MAX:
+        raise ApiError(422, "VALIDATION_ERROR", f"{field} exceeds maximum supported Rupiah amount.")
     return value
 
 
@@ -267,7 +277,7 @@ def register_user(payload: RegisterIn) -> tuple[User, dict[str, object]]:
             "INVALID_USERNAME",
             "Username must be 3-150 characters using letters, numbers, '.', '_', or '-'.",
         )
-    if len(payload.password) < MIN_PASSWORD_LENGTH:
+    if len(payload.password) < MIN_PASSWORD_LENGTH or not payload.password.strip():
         raise ApiError(
             422,
             "WEAK_PASSWORD",
@@ -461,10 +471,14 @@ def execute_mutation(
             if payload.opening_rp is None and payload.reserve_rp is None:
                 raise ApiError(422, "VALIDATION_ERROR", "opening_rp or reserve_rp is required.")
             if payload.opening_rp is not None:
+                if not (BIGINT_MIN <= payload.opening_rp <= BIGINT_MAX):
+                    raise ApiError(422, "VALIDATION_ERROR", "opening_rp exceeds supported Rupiah bounds.")
                 profile.opening_rp = payload.opening_rp
             if payload.reserve_rp is not None:
                 if payload.reserve_rp < 0:
                     raise ApiError(422, "VALIDATION_ERROR", "reserve_rp must be >= 0.")
+                if payload.reserve_rp > BIGINT_MAX:
+                    raise ApiError(422, "VALIDATION_ERROR", "reserve_rp exceeds maximum supported Rupiah amount.")
                 profile.reserve_rp = payload.reserve_rp
             message = "Profile updated."
 
