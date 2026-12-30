@@ -3,6 +3,9 @@
  */
 package com.cashflow.app.data.remote
 
+import com.cashflow.app.data.remote.dto.AgentRunCreateRequestDto
+import com.cashflow.app.data.remote.dto.AgentRunDetailResponseDto
+import com.cashflow.app.data.remote.dto.AgentRunStartResponseDto
 import com.cashflow.app.data.remote.dto.DecisionRequestDto
 import com.cashflow.app.data.remote.dto.DecisionResponseDto
 import com.cashflow.app.data.remote.dto.LoginRequestDto
@@ -19,6 +22,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 private const val DEFAULT_HORIZON_DAYS = 14
@@ -57,6 +61,9 @@ interface ApiService {
     @POST("demo/reset-f01")
     suspend fun resetDemoF01(): StateDto
 
-    // TODO (integrasi Hari 3): tambahkan POST agent/runs dan GET agent/runs/{run_id}
-    // setelah cabang backend orkestrator agen digabungkan ke cabang utama.
+    @POST("agent/runs")
+    suspend fun startAgentRun(@Body request: AgentRunCreateRequestDto): AgentRunStartResponseDto
+
+    @GET("agent/runs/{run_id}")
+    suspend fun getAgentRun(@Path("run_id") runId: String): AgentRunDetailResponseDto
 }

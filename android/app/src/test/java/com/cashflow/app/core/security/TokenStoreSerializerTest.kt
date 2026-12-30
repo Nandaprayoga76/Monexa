@@ -47,7 +47,8 @@ class TokenStoreSerializerTest {
         val original = StoredAuthSession(
             accessToken = "acc_123",
             refreshToken = "ref_456",
-            username = "demo_f01"
+            username = "demo_f01",
+            isDemo = true
         )
 
         val out = ByteArrayOutputStream()
@@ -60,6 +61,17 @@ class TokenStoreSerializerTest {
 
         val decoded = serializer.readFrom(ByteArrayInputStream(cipherBytes))
         assertEquals(original, decoded)
+        assertTrue(decoded.isDemo)
+    }
+
+    @Test
+    fun readFrom_legacyPayloadWithoutIsDemo_defaultsToFalse() = runTest {
+        val legacyJson = """{"accessToken":"acc_1","refreshToken":"ref_1","username":"user_a"}"""
+        val decoded = StoredAuthSessionSerializer.readFrom(
+            ByteArrayInputStream(legacyJson.toByteArray(Charsets.UTF_8))
+        )
+        assertEquals("user_a", decoded.username)
+        assertFalse(decoded.isDemo)
     }
 
     @Test

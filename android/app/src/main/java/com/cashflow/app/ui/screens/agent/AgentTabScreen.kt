@@ -63,7 +63,8 @@ fun AgentTabScreen(
     onOpenSuggestions: () -> Unit,
     onOpenPurchaseCheck: () -> Unit,
     onOpenTransactionForm: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    topContent: @Composable (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -76,8 +77,12 @@ fun AgentTabScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 24.dp)
+                .padding(horizontal = 22.dp, vertical = 18.dp)
         ) {
+            if (topContent != null) {
+                topContent()
+                Spacer(modifier = Modifier.height(18.dp))
+            }
             Box(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
@@ -240,7 +245,7 @@ fun AgentTabScreen(
                 ) {
                     if (composerText.isEmpty()) {
                         Text(
-                            text = "Tanya ${AppConfig.APP_NAME}",
+                            text = "Tanya ${AppConfig.APP_NAME}…",
                             style = MaterialTheme.typography.bodyLarge,
                             color = LagoonColors.Placeholder
                         )

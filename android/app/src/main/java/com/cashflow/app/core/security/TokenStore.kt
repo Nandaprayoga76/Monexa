@@ -41,7 +41,13 @@ interface TokenStore {
     fun getAccessToken(): String?
     fun getRefreshToken(): String?
     fun getUsername(): String?
-    fun saveTokens(accessToken: String, refreshToken: String, username: String? = null)
+    fun isDemoAccount(): Boolean
+    fun saveTokens(
+        accessToken: String,
+        refreshToken: String,
+        username: String? = null,
+        isDemo: Boolean? = null
+    )
     fun clear()
 }
 
@@ -49,7 +55,8 @@ interface TokenStore {
 internal data class StoredAuthSession(
     val accessToken: String? = null,
     val refreshToken: String? = null,
-    val username: String? = null
+    val username: String? = null,
+    val isDemo: Boolean = false
 )
 
 internal object StoredAuthSessionSerializer : Serializer<StoredAuthSession> {
@@ -104,12 +111,20 @@ class EncryptedTokenStore(context: Context) : TokenStore {
 
     override fun getUsername(): String? = currentSession().username
 
-    override fun saveTokens(accessToken: String, refreshToken: String, username: String?) {
+    override fun isDemoAccount(): Boolean = currentSession().isDemo
+
+    override fun saveTokens(
+        accessToken: String,
+        refreshToken: String,
+        username: String?,
+        isDemo: Boolean?
+    ) {
         val updated = currentSession().let { current ->
             current.copy(
                 accessToken = accessToken,
                 refreshToken = refreshToken,
-                username = username ?: current.username
+                username = username ?: current.username,
+                isDemo = isDemo ?: current.isDemo
             )
         }
         cachedSession.set(updated)

@@ -31,6 +31,8 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -45,6 +47,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,13 +60,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.cashflow.app.R
 import com.cashflow.app.core.config.AppConfig
 import com.cashflow.app.core.format.DateFormatter
 import com.cashflow.app.core.format.RupiahFormatter
+import com.cashflow.app.data.remote.dto.AgendaEventDto
+import com.cashflow.app.data.remote.dto.StateDto
+import com.cashflow.app.data.remote.dto.TransactionDto
+import java.time.LocalDate
 import com.cashflow.app.ui.components.LagoonBottomBar
 import com.cashflow.app.ui.components.LagoonDetailRow
 import com.cashflow.app.ui.components.LagoonHomeHeader
@@ -74,6 +83,7 @@ import com.cashflow.app.ui.components.LagoonSecondaryButton
 import com.cashflow.app.ui.components.LagoonTab
 import com.cashflow.app.ui.components.LagoonTopBar
 import com.cashflow.app.ui.components.ProfileAvatar
+import com.cashflow.app.ui.preview.GoalIconKind
 import com.cashflow.app.ui.preview.LagoonSampleData
 import com.cashflow.app.ui.preview.PreviewCategory
 import com.cashflow.app.ui.preview.PreviewGoal
@@ -89,7 +99,55 @@ import com.cashflow.app.ui.screens.profile.ProfileTabScreen
 import com.cashflow.app.ui.theme.LagoonColors
 import kotlinx.coroutines.launch
 
-private const val PREVIEW_NOTICE_TEXT = "Mode pratinjau UI · belum terhubung ke backend"
+private const val PREVIEW_NOTICE_TEXT = "Aksi ini akan dihubungkan pada tahap berikutnya."
+
+private fun mapBackendCategory(raw: String, isIncome: Boolean): PreviewCategory {
+    if (isIncome) return PreviewCategory.PEMASUKAN
+    return when (raw.trim().lowercase()) {
+        "makan", "food" -> PreviewCategory.MAKAN
+        "transport", "transportasi" -> PreviewCategory.TRANSPORT
+        "belanja", "shopping" -> PreviewCategory.BELANJA
+        "tagihan", "bill", "bills", "essential" -> PreviewCategory.TAGIHAN
+        "hiburan", "entertainment" -> PreviewCategory.HIBURAN
+        "pendidikan", "education" -> PreviewCategory.PENDIDIKAN
+        "kesehatan", "health" -> PreviewCategory.KESEHATAN
+        else -> PreviewCategory.LAINNYA
+    }
+}
+
+private fun TransactionDto.toPreviewTransaction(): PreviewTransaction {
+    val isIncome = txType.equals("income", ignoreCase = true)
+    val parsedDate = runCatching { LocalDate.parse(txDate) }.getOrElse { DateFormatter.todayJakarta() }
+    val titleText = note.ifBlank { category.replaceFirstChar { it.uppercase() } }
+    return PreviewTransaction(
+        id = id.hashCode(),
+        title = titleText,
+        amountRp = amountRp,
+        category = mapBackendCategory(category, isIncome),
+        date = parsedDate,
+        timeWib = "—",
+        note = note,
+        isIncome = isIncome
+    )
+}
+
+private fun AgendaEventDto.toPreviewGoal(): PreviewGoal {
+    val parsedDate = runCatching { LocalDate.parse(dueDate) }.getOrElse { DateFormatter.todayJakarta() }
+    val savedRp = if (realizedTxId != null) amountRp else 0L
+    val kind = when {
+        title.contains("darurat", ignoreCase = true) -> GoalIconKind.SHIELD
+        title.contains("laptop", ignoreCase = true) -> GoalIconKind.LAPTOP
+        else -> GoalIconKind.PLANE
+    }
+    return PreviewGoal(
+        id = id.hashCode(),
+        title = title,
+        savedRp = savedRp,
+        targetRp = amountRp,
+        dueDate = parsedDate,
+        iconKind = kind
+    )
+}
 
 private sealed interface PreviewSheet {
     data object Suggestions : PreviewSheet
@@ -112,16 +170,29 @@ private sealed interface PreviewSheet {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LagoonAppShell() {
+fun LagoonAppShell(
+    username: String = "",
+    isDemo: Boolean = false,
+    liveState: StateDto? = null,
+    isLoadingState: Boolean = false,
+    stateError: String? = null,
+    statusBanner: String? = null,
+    onConsumeStatusBanner: () -> Unit = {},
+    onRefreshState: () -> Unit = {},
+    onResetDemoF01: () -> Unit = {},
+    onLogout: () -> Unit = {}
+) {
     var selectedTab by remember { mutableStateOf(LagoonTab.AGENT) }
     var dayOffset by remember { mutableIntStateOf(0) }
     var selectedCategoryFilter by remember { mutableStateOf<PreviewCategory?>(null) }
     var composerText by remember { mutableStateOf("") }
-    var currentQuestion by remember { mutableStateOf(LagoonSampleData.SAMPLE_USER_QUESTION) }
+    var currentQuestion by remember { mutableStateOf("Bisa belanja Rp200.000 hari ini?") }
     var historyEnabled by remember { mutableStateOf(true) }
-    var periodDays by remember { mutableIntStateOf(LagoonSampleData.DEFAULT_PERIOD_DAYS) }
+    var periodDays by remember { mutableIntStateOf(14) }
     var reminderTime by remember { mutableStateOf(LagoonSampleData.DEFAULT_REMINDER_TIME) }
-    var profileName by remember { mutableStateOf(LagoonSampleData.PROFILE_NAME) }
+    var profileName by remember(username) {
+        mutableStateOf(username.ifBlank { LagoonSampleData.PROFILE_NAME })
+    }
     var bookmarked by remember { mutableStateOf(false) }
     var activeSheet by remember { mutableStateOf<PreviewSheet?>(null) }
 
@@ -129,13 +200,42 @@ fun LagoonAppShell() {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
 
-    val today = remember { DateFormatter.todayJakarta() }
+    val today = remember(liveState?.today) {
+        liveState?.today?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: DateFormatter.todayJakarta()
+    }
     val selectedDate = today.plusDays(dayOffset.toLong())
-    val todayTransactions = remember { LagoonSampleData.todayTransactions() }
-    val visibleTransactions = if (dayOffset == 0) todayTransactions else emptyList()
-    val todayTotalRp = remember(todayTransactions) { todayTransactions.sumOf { it.amountRp } }
-    val goals = remember { LagoonSampleData.goals() }
+    val mappedTransactions = remember(liveState?.transactions) {
+        liveState?.transactions?.map { it.toPreviewTransaction() } ?: emptyList()
+    }
+    val visibleTransactions = remember(mappedTransactions, selectedDate) {
+        mappedTransactions.filter { it.date == selectedDate }
+    }
+    val mappedGoals = remember(liveState?.agendaEvents) {
+        liveState?.agendaEvents
+            ?.filter { it.kind == "goal" }
+            ?.map { it.toPreviewGoal() }
+            ?: emptyList()
+    }
     val lessons = remember { LagoonSampleData.lessons() }
+    val liveBalanceRp = liveState?.actualBalanceRp ?: 0L
+    val liveReserveRp = liveState?.reserveRp ?: 0L
+    val liveVersion = liveState?.version ?: 1
+    val liveAgendaSummary = remember(liveState?.agendaEvents, liveState?.watchdogAlert) {
+        when {
+            liveState?.watchdogAlert != null -> liveState.watchdogAlert.message
+            liveState != null -> "Cadangan minimum ${RupiahFormatter.format(liveState.reserveRp)} · ${liveState.agendaEvents.size} agenda aktif · v${liveState.version}."
+            else -> "Tarik atau tekan muat ulang untuk menyinkronkan status terbaru."
+        }
+    }
+
+    LaunchedEffect(statusBanner) {
+        if (!statusBanner.isNullOrBlank()) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(statusBanner)
+            onConsumeStatusBanner()
+        }
+    }
 
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
@@ -158,7 +258,9 @@ fun LagoonAppShell() {
         Column(modifier = Modifier.fillMaxSize()) {
             when (selectedTab) {
                 LagoonTab.AGENT -> LagoonHomeHeader(
-                    firstName = profileName.substringBefore(' '),
+                    firstName = if (username.isBlank()) "" else profileName.substringBefore(' '),
+                    isDemo = isDemo,
+                    demoBadgeLabel = stringResource(R.string.demo_badge_label),
                     onProfileClick = { selectedTab = LagoonTab.PROFILE }
                 )
                 LagoonTab.NOTES -> LagoonTopBar(
@@ -225,8 +327,8 @@ fun LagoonAppShell() {
                 when (selectedTab) {
                     LagoonTab.AGENT -> AgentTabScreen(
                         userQuestion = currentQuestion,
-                        headlineAmountRp = todayTotalRp,
-                        summaryText = "Makan dan minum Rp60.000. Naik Rp15.000 dari rata-rata harianmu.",
+                        headlineAmountRp = liveBalanceRp,
+                        summaryText = liveAgendaSummary,
                         composerText = composerText,
                         onComposerTextChange = { composerText = it },
                         onSendQuestion = {
@@ -241,7 +343,15 @@ fun LagoonAppShell() {
                         },
                         onOpenSuggestions = { activeSheet = PreviewSheet.Suggestions },
                         onOpenPurchaseCheck = { activeSheet = PreviewSheet.PurchaseCheck },
-                        onOpenTransactionForm = { activeSheet = PreviewSheet.TransactionForm }
+                        onOpenTransactionForm = { activeSheet = PreviewSheet.TransactionForm },
+                        topContent = {
+                            LiveStateStrip(
+                                liveState = liveState,
+                                isLoading = isLoadingState,
+                                errorMessage = stateError,
+                                onRefresh = onRefreshState
+                            )
+                        }
                     )
                     LagoonTab.NOTES -> NotesTabScreen(
                         selectedDate = selectedDate,
@@ -268,7 +378,7 @@ fun LagoonAppShell() {
                         onAddTransactionClick = { activeSheet = PreviewSheet.TransactionForm }
                     )
                     LagoonTab.GOALS -> GoalsTabScreen(
-                        goals = goals,
+                        goals = mappedGoals,
                         onGoalClick = { goal -> activeSheet = PreviewSheet.GoalDetail(goal) }
                     )
                     LagoonTab.ACADEMY -> AcademyTabScreen(
@@ -283,6 +393,7 @@ fun LagoonAppShell() {
                     )
                     LagoonTab.PROFILE -> ProfileTabScreen(
                         profileName = profileName,
+                        isDemo = isDemo,
                         reminderTime = reminderTime,
                         historyEnabled = historyEnabled,
                         periodDays = periodDays,
@@ -297,7 +408,8 @@ fun LagoonAppShell() {
                         },
                         onOpenPeriod = { activeSheet = PreviewSheet.Period },
                         onOpenPrivacy = { activeSheet = PreviewSheet.PrivacyInfo },
-                        onOpenResetDemo = { activeSheet = PreviewSheet.ResetDemo }
+                        onOpenResetDemo = { activeSheet = PreviewSheet.ResetDemo },
+                        onLogout = onLogout
                     )
                 }
             }
@@ -327,6 +439,8 @@ fun LagoonAppShell() {
                 PreviewSheetBody(
                     sheet = currentSheet,
                     profileName = profileName,
+                    isDemo = isDemo,
+                    liveState = liveState,
                     periodDays = periodDays,
                     reminderTime = reminderTime,
                     selectedCategoryFilter = selectedCategoryFilter,
@@ -336,12 +450,12 @@ fun LagoonAppShell() {
                     onSelectPeriod = {
                         periodDays = it
                         activeSheet = null
-                        showToast("Periode acuan diubah ke $it hari (pratinjau).")
+                        showToast("Periode acuan diubah ke $it hari.")
                     },
                     onSelectReminder = {
                         reminderTime = it
                         activeSheet = null
-                        showToast("Pengingat disimpan (pratinjau).")
+                        showToast("Pengingat disimpan.")
                     },
                     onSelectCategoryFilter = { category ->
                         selectedCategoryFilter = category
@@ -360,18 +474,14 @@ fun LagoonAppShell() {
                         activeSheet = null
                     },
                     onResetPreview = {
-                        selectedTab = LagoonTab.AGENT
-                        dayOffset = 0
-                        selectedCategoryFilter = null
-                        composerText = ""
-                        currentQuestion = LagoonSampleData.SAMPLE_USER_QUESTION
-                        historyEnabled = true
-                        periodDays = LagoonSampleData.DEFAULT_PERIOD_DAYS
-                        reminderTime = LagoonSampleData.DEFAULT_REMINDER_TIME
-                        profileName = LagoonSampleData.PROFILE_NAME
-                        bookmarked = false
                         activeSheet = null
-                        showToast("Tampilan pratinjau direset.")
+                        if (isDemo) {
+                            onResetDemoF01()
+                        } else {
+                            selectedTab = LagoonTab.AGENT
+                            dayOffset = 0
+                            selectedCategoryFilter = null
+                        }
                     }
                 )
             }
@@ -411,11 +521,111 @@ private fun RoundAddButton(
     }
 }
 
+@Composable
+private fun LiveStateStrip(
+    liveState: StateDto?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRefresh: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(LagoonColors.CardWhite)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        when {
+            errorMessage != null && liveState == null -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "! $errorMessage",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LagoonColors.DangerText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = stringResource(R.string.action_retry),
+                            tint = LagoonColors.Primary
+                        )
+                    }
+                }
+            }
+            liveState == null || isLoading -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = LagoonColors.Primary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.state_loading),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LagoonColors.Muted
+                    )
+                }
+            }
+            else -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${stringResource(R.string.strip_actual_balance)} · ${DateFormatter.formatDisplay(liveState.today)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LagoonColors.Muted
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = RupiahFormatter.format(liveState.actualBalanceRp),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = LagoonColors.Ink
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${stringResource(R.string.strip_reserve)}: ${RupiahFormatter.format(liveState.reserveRp)} · ${stringResource(R.string.state_version_badge, liveState.version)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LagoonColors.Muted
+                        )
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = stringResource(R.string.action_retry),
+                            tint = LagoonColors.Ink
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PreviewSheetBody(
     sheet: PreviewSheet,
     profileName: String,
+    isDemo: Boolean,
+    liveState: StateDto?,
     periodDays: Int,
     reminderTime: String,
     selectedCategoryFilter: PreviewCategory?,
@@ -775,11 +985,15 @@ private fun PreviewSheetBody(
             }
 
             PreviewSheet.CashSettings -> {
-                LagoonDetailRow("Saldo aktual", RupiahFormatter.format(LagoonSampleData.DEFAULT_BALANCE_RP))
-                LagoonDetailRow("Sewa besok", RupiahFormatter.format(LagoonSampleData.DEFAULT_RENT_RP))
-                LagoonDetailRow("Cadangan minimum", RupiahFormatter.format(LagoonSampleData.DEFAULT_RESERVE_RP))
-                Spacer(modifier = Modifier.height(14.dp))
-                LagoonNoticeBanner("Nilai di atas adalah contoh F01 untuk pratinjau antarmuka.")
+                if (liveState != null) {
+                    LagoonDetailRow("Saldo awal", RupiahFormatter.format(liveState.openingRp))
+                    LagoonDetailRow("Saldo aktual", RupiahFormatter.format(liveState.actualBalanceRp))
+                    LagoonDetailRow("Cadangan minimum", RupiahFormatter.format(liveState.reserveRp))
+                    LagoonDetailRow("Versi rencana", "v${liveState.version}")
+                    LagoonDetailRow("Tanggal bisnis (WIB)", DateFormatter.formatDisplay(liveState.today))
+                } else {
+                    LagoonNoticeBanner(stringResource(R.string.state_loading))
+                }
                 Spacer(modifier = Modifier.height(16.dp))
                 LagoonPrimaryButton(text = "Tutup", onClick = onDismiss)
             }
@@ -879,19 +1093,23 @@ private fun PreviewSheetBody(
 
             PreviewSheet.ResetDemo -> {
                 Text(
-                    text = "Kembalikan seluruh filter, nama profil, dan tab pratinjau ke kondisi awal?",
+                    text = if (isDemo) {
+                        stringResource(R.string.dialog_reset_f01_body)
+                    } else {
+                        "Kembalikan seluruh filter dan tampilan ke kondisi awal?"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = LagoonColors.Ink
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 LagoonSecondaryButton(
-                    text = "Reset sekarang",
+                    text = if (isDemo) stringResource(R.string.action_confirm_reset) else "Reset sekarang",
                     isDanger = true,
                     onClick = onResetPreview
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 LagoonSecondaryButton(
-                    text = "Batal",
+                    text = stringResource(R.string.action_cancel),
                     onClick = onDismiss
                 )
             }

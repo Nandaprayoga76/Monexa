@@ -415,3 +415,88 @@ fun AcademyCoverIllustration(
         drawPath(bottomFlap, color = Color(0xFF559CDA))
     }
 }
+
+@Composable
+fun LagoonWelcomeIllustration(
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.clearAndSetSemantics { }) {
+        val sx = size.width / 360f
+        val sy = size.height / 230f
+
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF0D4EA6),
+                    Color(0xFF0B7285),
+                    Color(0xFF0A7A70)
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(size.width, size.height)
+            )
+        )
+
+        drawCircle(
+            color = Color(0xFFFFD8A8),
+            radius = 18f * minOf(sx, sy),
+            center = Offset(282f * sx, 56f * sy)
+        )
+
+        // Ombak belakang.
+        val backWave = Path().apply {
+            moveTo(0f, 152f * sy)
+            cubicTo(78f * sx, 118f * sy, 150f * sx, 178f * sy, 232f * sx, 144f * sy)
+            cubicTo(286f * sx, 122f * sy, 326f * sx, 134f * sy, 360f * sx, 146f * sy)
+            lineTo(360f * sx, 230f * sy)
+            lineTo(0f, 230f * sy)
+            close()
+        }
+        drawPath(backWave, color = Color(0x55FFFFFF))
+
+        // Perahu kertas putih di atas ombak.
+        val hull = Path().apply {
+            moveTo(132f * sx, 146f * sy)
+            lineTo(222f * sx, 142f * sy)
+            lineTo(202f * sx, 168f * sy)
+            lineTo(148f * sx, 168f * sy)
+            close()
+        }
+        drawPath(hull, color = Color(0xFFF3FBFC))
+
+        val sailLeft = Path().apply {
+            moveTo(176f * sx, 84f * sy)
+            lineTo(142f * sx, 142f * sy)
+            lineTo(176f * sx, 142f * sy)
+            close()
+        }
+        drawPath(sailLeft, color = Color.White)
+
+        val sailRight = Path().apply {
+            moveTo(176f * sx, 94f * sy)
+            lineTo(212f * sx, 140f * sy)
+            lineTo(176f * sx, 142f * sy)
+            close()
+        }
+        drawPath(sailRight, color = Color(0xFFDCEEF2))
+
+        // Ombak depan.
+        val frontWave = Path().apply {
+            moveTo(0f, 176f * sy)
+            cubicTo(86f * sx, 152f * sy, 164f * sx, 196f * sy, 250f * sx, 168f * sy)
+            cubicTo(298f * sx, 154f * sy, 332f * sx, 166f * sy, 360f * sx, 174f * sy)
+            lineTo(360f * sx, 230f * sy)
+            lineTo(0f, 230f * sy)
+            close()
+        }
+        drawPath(frontWave, color = Color(0xFF9DE0DF))
+
+        val crest = Path().apply {
+            moveTo(0f, 198f * sy)
+            cubicTo(100f * sx, 180f * sy, 200f * sx, 212f * sy, 360f * sx, 190f * sy)
+            lineTo(360f * sx, 230f * sy)
+            lineTo(0f, 230f * sy)
+            close()
+        }
+        drawPath(crest, color = Color(0xFFF5FAFC))
+    }
+}

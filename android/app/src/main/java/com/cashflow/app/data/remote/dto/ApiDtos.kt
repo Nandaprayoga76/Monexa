@@ -187,6 +187,64 @@ data class DecisionResponseDto(
 )
 
 @Serializable
+data class AgentRunCreateRequestDto(
+    @SerialName("goal_text") val goalText: String,
+    @SerialName("llm_consent") val llmConsent: Boolean,
+    @SerialName("expected_version") val expectedVersion: Int,
+    @SerialName("parent_run_id") val parentRunId: String? = null,
+    @SerialName("user_constraint") val userConstraint: String? = null,
+    @SerialName("horizon_days") val horizonDays: Int = 14,
+    @SerialName("purchase_amount_rp") val purchaseAmountRp: Long? = null,
+    @SerialName("purchase_date") val purchaseDate: String? = null
+)
+
+@Serializable
+data class AgentRunStartResponseDto(
+    val id: String,
+    @SerialName("run_id") val runId: String,
+    @SerialName("parent_run_id") val parentRunId: String? = null,
+    @SerialName("state_version") val stateVersion: Int,
+    val mode: String,
+    val status: String,
+    @SerialName("created_at") val createdAt: String
+)
+
+@Serializable
+data class AgentTraceStepDto(
+    val step: String,
+    val status: String,
+    val summary: String
+)
+
+@Serializable
+data class ProposalDto(
+    val id: String,
+    @SerialName("run_id") val runId: String,
+    @SerialName("state_version") val stateVersion: Int,
+    val status: String,
+    @SerialName("expires_at") val expiresAt: String,
+    val options: List<JsonObject> = emptyList()
+)
+
+@Serializable
+data class AgentRunDetailResponseDto(
+    val id: String,
+    @SerialName("run_id") val runId: String,
+    @SerialName("parent_run_id") val parentRunId: String? = null,
+    @SerialName("state_version") val stateVersion: Int,
+    @SerialName("goal_text") val goalText: String,
+    @SerialName("user_constraint") val userConstraint: String? = null,
+    val mode: String,
+    val status: String,
+    @SerialName("trace_json") val traceJson: List<AgentTraceStepDto> = emptyList(),
+    @SerialName("chart_json") val chartJson: JsonObject = JsonObject(emptyMap()),
+    @SerialName("assistant_message") val assistantMessage: String = "",
+    @SerialName("latency_ms") val latencyMs: Int = 0,
+    @SerialName("created_at") val createdAt: String,
+    val proposal: ProposalDto? = null
+)
+
+@Serializable
 data class ApiErrorDto(
     val code: String? = null,
     val detail: String? = null
