@@ -1,10 +1,12 @@
 /**
- * Tab Goals bergaya Lagoon: kartu target utama berilustrasi gunung dan daftar ring progres.
+ * Tab Goals live: hanya menampilkan persentase tanpa nominal Rupiah di kartu utama maupun baris daftar.
  */
 package com.cashflow.app.ui.screens.goals
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,35 +33,53 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cashflow.app.R
 import com.cashflow.app.ui.components.GoalMountainIllustration
+import com.cashflow.app.ui.components.LagoonPrimaryButton
 import com.cashflow.app.ui.components.LagoonProgressRing
 import com.cashflow.app.ui.components.LagoonProgressTrack
 import com.cashflow.app.ui.preview.GoalIconKind
 import com.cashflow.app.ui.preview.PreviewGoal
 import com.cashflow.app.ui.theme.LagoonColors
 
+data class LiveGoalItem(
+    val backendId: String,
+    val priority: Int,
+    val isRealized: Boolean,
+    val preview: PreviewGoal
+)
+
 @Composable
 fun GoalsTabScreen(
-    goals: List<PreviewGoal>,
-    onGoalClick: (PreviewGoal) -> Unit,
+    goals: List<LiveGoalItem>,
+    scrollState: ScrollState = rememberScrollState(),
+    rowFocusRequesters: Map<String, FocusRequester> = emptyMap(),
+    onGoalClick: (LiveGoalItem) -> Unit,
+    onAddGoalClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val primaryGoal = goals.firstOrNull()
-    val otherGoals = if (goals.size > 1) goals.drop(1) else emptyList()
+    val context = LocalContext.current
+    val primaryItem = goals.firstOrNull()
+    val otherItems = if (goals.size > 1) goals.drop(1) else emptyList()
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(LagoonColors.Background)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 22.dp, vertical = 8.dp)
     ) {
         if (goals.isEmpty()) {
@@ -68,7 +88,7 @@ fun GoalsTabScreen(
                     .fillMaxWidth()
                     .padding(vertical = 56.dp, horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Shield,
@@ -82,20 +102,37 @@ fun GoalsTabScreen(
                     color = LagoonColors.Muted,
                     textAlign = TextAlign.Center
                 )
+                LagoonPrimaryButton(
+                    text = stringResource(R.string.goals_add_action),
+                    onClick = onAddGoalClick
+                )
             }
         }
-        if (primaryGoal != null) {
+        if (primaryItem != null) {
+            val primaryGoal = primaryItem.preview
+            val requester = rowFocusRequesters[primaryItem.backendId]
+            val a11yLabel = context.getString(
+                R.string.a11y_goal_row,
+                primaryGoal.title,
+                primaryGoal.progressPercent
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 236.dp)
+                    .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
+                    .focusable()
+                    .clearAndSetSemantics {
+                        contentDescription = a11yLabel
+                        role = Role.Button
+                    }
                     .clip(RoundedCornerShape(24.dp))
                     .background(
                         Brush.linearGradient(
                             colors = listOf(LagoonColors.GoalHeroStart, LagoonColors.GoalHeroEnd)
                         )
                     )
-                    .clickable(role = Role.Button, onClick = { onGoalClick(primaryGoal) })
+                    .clickable(role = Role.Button, onClick = { onGoalClick(primaryItem) })
             ) {
                 if (primaryGoal.iconKind == GoalIconKind.PLANE) {
                     GoalMountainIllustration(modifier = Modifier.matchParentSize())
@@ -137,7 +174,7 @@ fun GoalsTabScreen(
             }
         }
 
-        if (otherGoals.isNotEmpty()) {
+        if (otherItems.isNotEmpty()) {
             Spacer(modifier = Modifier.height(27.dp))
             Text(
                 text = "Target lainnya",
@@ -147,12 +184,25 @@ fun GoalsTabScreen(
             Spacer(modifier = Modifier.height(13.dp))
             HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
 
-            otherGoals.forEach { goal ->
+            otherItems.forEach { item ->
+                val goal = item.preview
+                val requester = rowFocusRequesters[item.backendId]
+                val a11yLabel = context.getString(
+                    R.string.a11y_goal_row,
+                    goal.title,
+                    goal.progressPercent
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 88.dp)
-                        .clickable(role = Role.Button, onClick = { onGoalClick(goal) })
+                        .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
+                        .focusable()
+                        .clearAndSetSemantics {
+                            contentDescription = a11yLabel
+                            role = Role.Button
+                        }
+                        .clickable(role = Role.Button, onClick = { onGoalClick(item) })
                         .padding(vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(15.dp)

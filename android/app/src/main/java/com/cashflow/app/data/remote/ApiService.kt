@@ -16,6 +16,7 @@ import com.cashflow.app.data.remote.dto.MutateResponseDto
 import com.cashflow.app.data.remote.dto.PlanRequestDto
 import com.cashflow.app.data.remote.dto.PlanResponseDto
 import com.cashflow.app.data.remote.dto.RefreshRequestDto
+import com.cashflow.app.data.remote.dto.RegisterRequestDto
 import com.cashflow.app.data.remote.dto.StateDto
 import com.cashflow.app.data.remote.dto.TokenPairDto
 import retrofit2.http.Body
@@ -30,6 +31,9 @@ private const val DEFAULT_HORIZON_DAYS = 14
 interface ApiService {
     @POST("auth/login")
     suspend fun login(@Body request: LoginRequestDto): TokenPairDto
+
+    @POST("auth/register")
+    suspend fun register(@Body request: RegisterRequestDto): TokenPairDto
 
     @POST("auth/refresh")
     suspend fun refresh(@Body request: RefreshRequestDto): TokenPairDto

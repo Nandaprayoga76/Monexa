@@ -1,5 +1,5 @@
 /**
- * Layar Sambutan & Masuk bergaya Lagoon V2 Fase 1 (tanpa tab Daftar atau Lupa kata sandi).
+ * Layar Sambutan & formulir bertab Masuk | Daftar (Lagoon V2 · Spec v1.2, tanpa Lupa kata sandi).
  */
 package com.cashflow.app.ui.screens.login
 
@@ -52,6 +52,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -94,16 +96,22 @@ fun LoginScreen(
             AuthMode.WELCOME -> WelcomeContent(
                 uiState = uiState,
                 onOpenLogin = viewModel::openLoginForm,
+                onOpenRegister = viewModel::openRegisterForm,
                 onOpenDemoSheet = viewModel::openDemoSheet,
                 onOpenResetConfirm = viewModel::openResetConfirmDialog
             )
-            AuthMode.LOGIN_FORM -> LoginFormContent(
+            AuthMode.LOGIN_FORM, AuthMode.REGISTER_FORM -> AuthFormContent(
                 uiState = uiState,
                 onBackClick = viewModel::backToWelcome,
+                onSelectLoginTab = viewModel::openLoginForm,
+                onSelectRegisterTab = viewModel::openRegisterForm,
                 onUsernameChange = viewModel::onUsernameChange,
                 onPasswordChange = viewModel::onPasswordChange,
+                onConfirmPasswordChange = viewModel::onConfirmPasswordChange,
                 onTogglePassword = viewModel::togglePasswordVisibility,
-                onLoginClick = viewModel::login,
+                onToggleConfirmPassword = viewModel::toggleConfirmPasswordVisibility,
+                onSubmitLogin = viewModel::login,
+                onSubmitRegister = viewModel::register,
                 onOpenDemoSheet = viewModel::openDemoSheet,
                 onOpenResetConfirm = viewModel::openResetConfirmDialog
             )
@@ -198,6 +206,7 @@ fun LoginScreen(
 private fun WelcomeContent(
     uiState: LoginUiState,
     onOpenLogin: () -> Unit,
+    onOpenRegister: () -> Unit,
     onOpenDemoSheet: () -> Unit,
     onOpenResetConfirm: () -> Unit
 ) {
@@ -209,7 +218,7 @@ private fun WelcomeContent(
         LagoonWelcomeIllustration(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(250.dp)
+                .height(240.dp)
         )
 
         Column(
@@ -246,18 +255,24 @@ private fun WelcomeContent(
                 AuthErrorBanner(message = message)
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
             LagoonNoticeBanner(
                 text = stringResource(R.string.auth_privacy_notice, AppConfig.APP_NAME)
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
             LagoonPrimaryButton(
                 text = stringResource(R.string.action_login),
                 onClick = { if (!uiState.isLoading) onOpenLogin() }
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            LagoonSecondaryButton(
+                text = stringResource(R.string.action_register),
+                onClick = { if (!uiState.isLoading) onOpenRegister() }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
             LagoonSecondaryButton(
                 text = if (uiState.isLoading) {
                     stringResource(R.string.auth_loading)
@@ -267,7 +282,7 @@ private fun WelcomeContent(
                 onClick = { if (!uiState.isLoading) onOpenDemoSheet() }
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -301,23 +316,30 @@ private fun WelcomeContent(
 }
 
 @Composable
-private fun LoginFormContent(
+private fun AuthFormContent(
     uiState: LoginUiState,
     onBackClick: () -> Unit,
+    onSelectLoginTab: () -> Unit,
+    onSelectRegisterTab: () -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
+    onConfirmPasswordChange: (String) -> Unit,
     onTogglePassword: () -> Unit,
-    onLoginClick: () -> Unit,
+    onToggleConfirmPassword: () -> Unit,
+    onSubmitLogin: () -> Unit,
+    onSubmitRegister: () -> Unit,
     onOpenDemoSheet: () -> Unit,
     onOpenResetConfirm: () -> Unit
 ) {
+    val isRegister = uiState.mode == AuthMode.REGISTER_FORM
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = LagoonColors.Primary,
         unfocusedBorderColor = LagoonColors.ComposerBorder,
         focusedContainerColor = LagoonColors.CardWhite,
         unfocusedContainerColor = LagoonColors.CardWhite,
         focusedTextColor = LagoonColors.Ink,
-        unfocusedTextColor = LagoonColors.Ink
+        unfocusedTextColor = LagoonColors.Ink,
+        errorBorderColor = LagoonColors.DangerText
     )
 
     Column(
@@ -333,12 +355,12 @@ private fun LoginFormContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 24.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
-            Text(
-                text = stringResource(R.string.action_login),
-                style = MaterialTheme.typography.headlineSmall,
-                color = LagoonColors.Ink
+            AuthModeSwitcher(
+                isRegister = isRegister,
+                onSelectLogin = onSelectLoginTab,
+                onSelectRegister = onSelectRegisterTab
             )
 
             uiState.sessionExpiredMessage?.let { message ->
@@ -364,13 +386,17 @@ private fun LoginFormContent(
                 placeholder = { Text(stringResource(R.string.auth_username_hint)) },
                 singleLine = true,
                 enabled = !uiState.isLoading,
+                isError = uiState.usernameError != null,
+                supportingText = uiState.usernameError?.let { err ->
+                    { Text(err, color = LagoonColors.DangerText) }
+                },
                 shape = RoundedCornerShape(14.dp),
                 colors = fieldColors,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = stringResource(R.string.auth_password_label),
                 style = MaterialTheme.typography.labelLarge,
@@ -383,6 +409,10 @@ private fun LoginFormContent(
                 placeholder = { Text(stringResource(R.string.auth_password_hint)) },
                 singleLine = true,
                 enabled = !uiState.isLoading,
+                isError = uiState.passwordError != null,
+                supportingText = uiState.passwordError?.let { err ->
+                    { Text(err, color = LagoonColors.DangerText) }
+                },
                 shape = RoundedCornerShape(14.dp),
                 colors = fieldColors,
                 visualTransformation = if (uiState.isPasswordVisible) {
@@ -410,10 +440,65 @@ private fun LoginFormContent(
                         )
                     }
                 },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onLoginClick() }),
+                keyboardOptions = KeyboardOptions(
+                    imeAction = if (isRegister) ImeAction.Next else ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { if (!isRegister) onSubmitLogin() }
+                ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            if (isRegister) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.auth_confirm_password_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LagoonColors.Ink
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = uiState.confirmPassword,
+                    onValueChange = onConfirmPasswordChange,
+                    placeholder = { Text(stringResource(R.string.auth_confirm_password_hint)) },
+                    singleLine = true,
+                    enabled = !uiState.isLoading,
+                    isError = uiState.confirmPasswordError != null,
+                    supportingText = uiState.confirmPasswordError?.let { err ->
+                        { Text(err, color = LagoonColors.DangerText) }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    visualTransformation = if (uiState.isConfirmPasswordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = onToggleConfirmPassword,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isConfirmPasswordVisible) {
+                                    Icons.Outlined.VisibilityOff
+                                } else {
+                                    Icons.Outlined.Visibility
+                                },
+                                contentDescription = if (uiState.isConfirmPasswordVisible) {
+                                    stringResource(R.string.auth_hide_password)
+                                } else {
+                                    stringResource(R.string.auth_show_password)
+                                },
+                                tint = LagoonColors.Muted
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSubmitRegister() }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
             LagoonNoticeBanner(
@@ -422,12 +507,16 @@ private fun LoginFormContent(
 
             Spacer(modifier = Modifier.height(20.dp))
             LagoonPrimaryButton(
-                text = if (uiState.isLoading) {
-                    stringResource(R.string.auth_loading)
-                } else {
-                    stringResource(R.string.action_login)
+                text = when {
+                    uiState.isLoading -> stringResource(R.string.auth_loading)
+                    isRegister -> stringResource(R.string.action_create_account)
+                    else -> stringResource(R.string.action_login)
                 },
-                onClick = { if (!uiState.isLoading) onLoginClick() },
+                onClick = {
+                    if (!uiState.isLoading) {
+                        if (isRegister) onSubmitRegister() else onSubmitLogin()
+                    }
+                },
                 leadingContent = if (uiState.isLoading) {
                     {
                         CircularProgressIndicator(
@@ -475,6 +564,61 @@ private fun LoginFormContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AuthModeSwitcher(
+    isRegister: Boolean,
+    onSelectLogin: () -> Unit,
+    onSelectRegister: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(LagoonColors.ChipSurface)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        AuthSwitchTab(
+            label = stringResource(R.string.action_login),
+            selected = !isRegister,
+            onClick = onSelectLogin,
+            modifier = Modifier.weight(1f)
+        )
+        AuthSwitchTab(
+            label = stringResource(R.string.action_register),
+            selected = isRegister,
+            onClick = onSelectRegister,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun AuthSwitchTab(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) LagoonColors.CardWhite else Color.Transparent)
+            .semantics { this.selected = selected }
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = if (selected) LagoonColors.Ink else LagoonColors.Muted
+        )
     }
 }
 

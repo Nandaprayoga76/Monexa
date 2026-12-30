@@ -5,6 +5,7 @@ package com.cashflow.app
 
 import android.app.Application
 import com.cashflow.app.core.config.AppConfig
+import com.cashflow.app.core.notifications.ReminderManager
 import com.cashflow.app.core.security.EncryptedTokenStore
 import com.cashflow.app.core.security.TokenStore
 import com.cashflow.app.data.remote.ApiService
@@ -30,6 +31,10 @@ class AppContainer(application: Application) {
 
     val cashflowRepository: CashflowRepository by lazy {
         CashflowRepository(apiService = apiService)
+    }
+
+    val reminderManager: ReminderManager by lazy {
+        ReminderManager(application.applicationContext)
     }
 }
 

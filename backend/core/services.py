@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import date, timedelta
 from hashlib import sha256
@@ -9,11 +10,12 @@ from typing import Any
 from uuid import UUID
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count
 
 import engine
 import scrubber
+from core.auth import create_token_pair
 from core.errors import ApiError
 from core.models import (
     AccountProfile,
@@ -26,7 +28,7 @@ from core.models import (
     Transaction,
     User,
 )
-from core.schemas import DecisionIn, MutateIn, PlanIn
+from core.schemas import BIGINT_MAX, BIGINT_MIN, DecisionIn, MutateIn, PlanIn, RegisterIn
 
 F01_OPENING_RP = 500_000
 F01_RESERVE_RP = 100_000
@@ -35,9 +37,22 @@ F01_HONOR_AMOUNT_RP = 300_000
 PROPOSAL_TTL_MINUTES = 30
 DEFAULT_HORIZON_DAYS = 14
 WATCHDOG_LOOKAHEAD_DAYS = 3
+MIN_USERNAME_LENGTH = 3
+MIN_PASSWORD_LENGTH = 8
 
 ENDPOINT_MUTATE = "/api/mutate"
 ENDPOINT_DECISION = "/api/decision"
+
+USERNAME_ALLOWED_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+KEEP_PURCHASE_HINT_RE = re.compile(
+    r"(?i)\b(?:keep\s+(?:the\s+)?purchase|pertahankan\s+pembelian|jangan\s+(?:kurangi|batasi|tunda)\s+pembelian|"
+    r"tetap\s+beli|defer\s+(?:my\s+)?(?:flexible\s+)?goals?|tunda\s+(?:target|tujuan))\b"
+)
+
+
+def prefers_keep_purchase(constraint: str | None) -> bool:
+    """Deteksi apakah kendala pengguna meminta pembelian dipertahankan lewat penundaan target."""
+    return bool(constraint and KEEP_PURCHASE_HINT_RE.search(constraint))
 
 
 def _format_rp(amount_rp: int) -> str:
@@ -46,7 +61,15 @@ def _format_rp(amount_rp: int) -> str:
 
 
 def _lock_profile(user: User) -> AccountProfile:
-    AccountProfile.objects.get_or_create(user=user)
+    profile = AccountProfile.objects.select_for_update().filter(user=user).first()
+    if profile is not None:
+        return profile
+    # Savepoint mencegah race condition saat inisialisasi profil pertama kali di PostgreSQL.
+    try:
+        with transaction.atomic():
+            AccountProfile.objects.create(user=user)
+    except IntegrityError:
+        pass
     return AccountProfile.objects.select_for_update().get(user=user)
 
 
@@ -240,7 +263,52 @@ def _require_positive_int(value: int | None, field: str) -> int:
             raise ValueError
     except ValueError as exc:
         raise ApiError(422, "VALIDATION_ERROR", f"{field} must be a positive integer.") from exc
+    if value > BIGINT_MAX:
+        raise ApiError(422, "VALIDATION_ERROR", f"{field} exceeds maximum supported Rupiah amount.")
     return value
+
+
+def register_user(payload: RegisterIn) -> tuple[User, dict[str, object]]:
+    """Daftarkan akun non-demo baru yang terisolasi beserta profil dan pasangan token PyJWT."""
+    username = payload.username.strip()
+    if len(username) < MIN_USERNAME_LENGTH or not USERNAME_ALLOWED_RE.match(username):
+        raise ApiError(
+            422,
+            "INVALID_USERNAME",
+            "Username must be 3-150 characters using letters, numbers, '.', '_', or '-'.",
+        )
+    if len(payload.password) < MIN_PASSWORD_LENGTH or not payload.password.strip():
+        raise ApiError(
+            422,
+            "WEAK_PASSWORD",
+            "Password must be at least 8 characters.",
+        )
+    if payload.password != payload.confirm_password:
+        raise ApiError(
+            422,
+            "PASSWORD_MISMATCH",
+            "Password confirmation does not match.",
+        )
+
+    try:
+        with transaction.atomic():
+            if User.objects.filter(username__iexact=username).exists():
+                raise ApiError(409, "USERNAME_TAKEN", "Username is already registered.")
+            user = User.objects.create_user(
+                username=username,
+                password=payload.password,
+                is_demo=False,
+            )
+            AccountProfile.objects.create(
+                user=user,
+                opening_rp=0,
+                reserve_rp=0,
+                version=1,
+            )
+            tokens = create_token_pair(user)
+    except IntegrityError as exc:
+        raise ApiError(409, "USERNAME_TAKEN", "Username is already registered.") from exc
+    return user, tokens
 
 
 def reset_demo_f01(user: User) -> dict[str, Any]:
@@ -403,10 +471,14 @@ def execute_mutation(
             if payload.opening_rp is None and payload.reserve_rp is None:
                 raise ApiError(422, "VALIDATION_ERROR", "opening_rp or reserve_rp is required.")
             if payload.opening_rp is not None:
+                if not (BIGINT_MIN <= payload.opening_rp <= BIGINT_MAX):
+                    raise ApiError(422, "VALIDATION_ERROR", "opening_rp exceeds supported Rupiah bounds.")
                 profile.opening_rp = payload.opening_rp
             if payload.reserve_rp is not None:
                 if payload.reserve_rp < 0:
                     raise ApiError(422, "VALIDATION_ERROR", "reserve_rp must be >= 0.")
+                if payload.reserve_rp > BIGINT_MAX:
+                    raise ApiError(422, "VALIDATION_ERROR", "reserve_rp exceeds maximum supported Rupiah amount.")
                 profile.reserve_rp = payload.reserve_rp
             message = "Profile updated."
 
@@ -546,18 +618,32 @@ def execute_fallback_plan(user: User, payload: PlanIn) -> dict[str, Any]:
         )
         penalties = _build_rejection_penalties(user)
 
+        prefer_keep = prefers_keep_purchase(scrubbed_constraint)
+        purchase_candidate = engine.PurchaseCandidate(
+            amount_rp=amount_rp,
+            purchase_date=payload.purchase_date,
+        )
+        engine_events = _to_engine_events(events)
         resolution = engine.resolve_conflicts(
             actual_balance_rp=actual_balance_rp,
             reserve_rp=profile.reserve_rp,
-            events=_to_engine_events(events),
+            events=engine_events,
             today=today,
-            purchase=engine.PurchaseCandidate(
-                amount_rp=amount_rp,
-                purchase_date=payload.purchase_date,
-            ),
+            purchase=purchase_candidate,
             horizon_days=payload.horizon_days,
             rejection_penalties=penalties,
+            allowed_actions=("keep",) if prefer_keep else None,
         )
+        if prefer_keep and not resolution.options:
+            resolution = engine.resolve_conflicts(
+                actual_balance_rp=actual_balance_rp,
+                reserve_rp=profile.reserve_rp,
+                events=engine_events,
+                today=today,
+                purchase=purchase_candidate,
+                horizon_days=payload.horizon_days,
+                rejection_penalties=penalties,
+            )
 
         latency_ms = max(0, int((time.perf_counter() - started) * 1000))
         trace = [
@@ -753,66 +839,77 @@ def execute_decision(
             action_type = str(selected["action_type"])
             purchase_amount_rp = int(selected["purchase_amount_rp"])
             purchase_date = engine.parse_date(str(selected["purchase_date"]))
-            deferred_ids = [str(gid) for gid in selected.get("deferred_goal_ids", [])]
-            horizon_days = int(selected.get("projection", {}).get("horizon_days", DEFAULT_HORIZON_DAYS))
-            if horizon_days not in engine.ALLOWED_HORIZONS:
-                horizon_days = DEFAULT_HORIZON_DAYS
-
-            events = list(AgendaEvent.objects.filter(user=user))
-            recheck = engine.project_digital_twin(
-                actual_balance_rp=actual_balance_rp,
-                reserve_rp=profile.reserve_rp,
-                events=_to_engine_events(events),
-                today=engine.today_jakarta(),
-                horizon_days=horizon_days,
-                purchase=engine.PurchaseCandidate(
-                    amount_rp=purchase_amount_rp,
-                    purchase_date=purchase_date,
-                ),
-                deferred_goal_ids=deferred_ids,
-            )
-            if not recheck.scenarios["conservative"].is_safe:
-                raise ApiError(
-                    422,
-                    "MATH_RECHECK_FAILED",
-                    "Selected option no longer satisfies conservative reserve constraint.",
+            today = engine.today_jakarta()
+            if purchase_date < today:
+                proposal.status = "expired"
+                proposal.save(update_fields=["status"])
+                # Guard lintas tengah malam WIB agar status expired tersimpan tanpa HTTP 500 ValueError.
+                expired_error = ApiError(
+                    409,
+                    "PROPOSAL_EXPIRED",
+                    "Proposal purchase date is in the past. Recalculate before approving.",
                 )
+            else:
+                deferred_ids = [str(gid) for gid in selected.get("deferred_goal_ids", [])]
+                horizon_days = int(selected.get("projection", {}).get("horizon_days", DEFAULT_HORIZON_DAYS))
+                if horizon_days not in engine.ALLOWED_HORIZONS:
+                    horizon_days = DEFAULT_HORIZON_DAYS
 
-            cap_rp = purchase_amount_rp if action_type == "cap" else None
-            proposal.status = "approved"
-            proposal.save(update_fields=["status"])
-            saved_plan = SavedPlan.objects.create(
-                user=user,
-                proposal=proposal,
-                option_id=str(payload.option_id),
-                action_type=action_type,
-                cap_rp=cap_rp,
-                target_date=purchase_date,
-                deferred_goals_json=deferred_ids,
-            )
-            FeedbackLog.objects.create(
-                user=user,
-                proposal=proposal,
-                strategy_type=action_type,
-                decision="approve",
-            )
-            profile.version += 1
-            profile.save(update_fields=["version", "updated_at"])
-            _mark_open_proposals_stale(user, exclude_id=proposal.id)
+                events = list(AgendaEvent.objects.filter(user=user))
+                recheck = engine.project_digital_twin(
+                    actual_balance_rp=actual_balance_rp,
+                    reserve_rp=profile.reserve_rp,
+                    events=_to_engine_events(events),
+                    today=today,
+                    horizon_days=horizon_days,
+                    purchase=engine.PurchaseCandidate(
+                        amount_rp=purchase_amount_rp,
+                        purchase_date=purchase_date,
+                    ),
+                    deferred_goal_ids=deferred_ids,
+                )
+                if not recheck.scenarios["conservative"].is_safe:
+                    raise ApiError(
+                        422,
+                        "MATH_RECHECK_FAILED",
+                        "Selected option no longer satisfies conservative reserve constraint.",
+                    )
 
-            response_json = {
-                "decision": "approve",
-                "proposal_id": str(proposal.id),
-                "proposal_status": "approved",
-                "version": profile.version,
-                "actual_balance_rp": actual_balance_rp,
-                "saved_plan_id": str(saved_plan.id),
-                "cap_rp": cap_rp,
-                "target_date": purchase_date.isoformat(),
-                "deferred_goals": deferred_ids,
-                "message": "Decision approved and saved plan created. Actual balance is unchanged.",
-            }
-            _save_idempotency(user, key, ENDPOINT_DECISION, 200, response_json)
-            return 200, response_json
+                cap_rp = purchase_amount_rp if action_type == "cap" else None
+                proposal.status = "approved"
+                proposal.save(update_fields=["status"])
+                saved_plan = SavedPlan.objects.create(
+                    user=user,
+                    proposal=proposal,
+                    option_id=str(payload.option_id),
+                    action_type=action_type,
+                    cap_rp=cap_rp,
+                    target_date=purchase_date,
+                    deferred_goals_json=deferred_ids,
+                )
+                FeedbackLog.objects.create(
+                    user=user,
+                    proposal=proposal,
+                    strategy_type=action_type,
+                    decision="approve",
+                )
+                profile.version += 1
+                profile.save(update_fields=["version", "updated_at"])
+                _mark_open_proposals_stale(user, exclude_id=proposal.id)
+
+                response_json = {
+                    "decision": "approve",
+                    "proposal_id": str(proposal.id),
+                    "proposal_status": "approved",
+                    "version": profile.version,
+                    "actual_balance_rp": actual_balance_rp,
+                    "saved_plan_id": str(saved_plan.id),
+                    "cap_rp": cap_rp,
+                    "target_date": purchase_date.isoformat(),
+                    "deferred_goals": deferred_ids,
+                    "message": "Decision approved and saved plan created. Actual balance is unchanged.",
+                }
+                _save_idempotency(user, key, ENDPOINT_DECISION, 200, response_json)
+                return 200, response_json
 
     raise expired_error

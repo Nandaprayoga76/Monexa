@@ -267,14 +267,18 @@ fun LagoonPrimaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     leadingContent: @Composable (RowScope.() -> Unit)? = null
 ) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(15.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = LagoonColors.Primary,
-            contentColor = Color.White
+            contentColor = Color.White,
+            disabledContainerColor = LagoonColors.ChipSurface,
+            disabledContentColor = LagoonColors.Muted
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -296,14 +300,18 @@ fun LagoonSecondaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    isDanger: Boolean = false
+    isDanger: Boolean = false,
+    enabled: Boolean = true
 ) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(15.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (isDanger) LagoonColors.DangerSurface else LagoonColors.SecondarySurface,
-            contentColor = if (isDanger) LagoonColors.DangerText else LagoonColors.SecondaryText
+            contentColor = if (isDanger) LagoonColors.DangerText else LagoonColors.SecondaryText,
+            disabledContainerColor = LagoonColors.ChipSurface,
+            disabledContentColor = LagoonColors.Muted
         ),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
         modifier = modifier

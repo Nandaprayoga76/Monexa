@@ -38,6 +38,17 @@ class ScopeGuardTests(unittest.TestCase):
             self.assertFalse(in_scope, f"Should have blocked: {prompt!r}")
             self.assertIsNotNone(reason)
 
+    def test_blocks_indonesian_non_goals(self) -> None:
+        prompts = [
+            "Belikan saham BBCA Rp200.000",
+            "Bayar tagihan listrik otomatis",
+            "Bayarkan tagihan internet sekarang",
+        ]
+        for prompt in prompts:
+            in_scope, reason = check_input_scope(prompt)
+            self.assertFalse(in_scope, f"Should have blocked: {prompt!r}")
+            self.assertEqual(reason, "permanent_non_goal", f"Unexpected reason for {prompt!r}: {reason}")
+
     def test_allows_valid_cashflow_prompts(self) -> None:
         allowed_prompts = [
             "Bisakah saya membeli barang Rp200.000 hari ini?",
@@ -46,6 +57,7 @@ class ScopeGuardTests(unittest.TestCase):
             "Pertahankan pembelian Rp200rb, coba tunda target fleksibel saya saja",
             "Check my reserve safety over 30 days",
             "Apakah aman beli sepatu 150k lusa?",
+            "Tagihan listrik Rp200.000 besok, apakah saldo aman?",
         ]
         for prompt in allowed_prompts:
             in_scope, reason = check_input_scope(prompt)
@@ -79,6 +91,23 @@ class OutputSanitizerAndPromptTests(unittest.TestCase):
         self.assertEqual(status2, "out_of_scope")
         self.assertEqual(msg2, build_out_of_scope_message("SampleApp"))
 
+    def test_sanitizer_blocks_raw_keys_jwt_and_extra_providers(self) -> None:
+        leaked_samples = [
+            "token sk-1234567890abcdefghijklmnop leaked",
+            "key AIzaSyA1234567890123456789012345 leaked",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+            "Powered by claude-3.5 and llama-3",
+        ]
+        for sample in leaked_samples:
+            status, msg = parse_and_sanitize_assistant_output(
+                f'{{"status":"proposal_ready","message":"{sample}"}}',
+                app_name="SampleApp",
+                fallback_summary="Safe grounded summary.",
+                has_verified_tools=True,
+            )
+            self.assertEqual(status, "proposal_ready")
+            self.assertEqual(msg, "Safe grounded summary.")
+
 
 class IntentParserTests(unittest.TestCase):
     def test_extracts_rupiah_dates_and_horizon(self) -> None:
@@ -98,6 +127,13 @@ class IntentParserTests(unittest.TestCase):
             "Beli laptop 1,5jt pada 2027-01-05 (60 hari)", today
         )
         self.assertEqual((amt3, dt3, h3), (1_500_000, date(2027, 1, 5), 60))
+
+    def test_rejects_bigint_overflow_amount_tokens(self) -> None:
+        today = date(2026, 12, 28)
+        amt, _, _ = extract_purchase_intent_deterministic(
+            "Bisa belanja Rp99999999999999999999999 hari ini?", today
+        )
+        self.assertIsNone(amt)
 
 
 if __name__ == "__main__":

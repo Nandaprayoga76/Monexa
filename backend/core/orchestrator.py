@@ -33,7 +33,7 @@ from core.llm.registry import get_default_router
 from core.llm.router import LLMRouter
 from core.llm.types import AllProvidersUnavailableError, CanonicalMessage
 from core.models import AgendaEvent, AgentRun, Proposal, Transaction, User
-from core.schemas import AgentRunCreateIn
+from core.schemas import BIGINT_MAX, AgentRunCreateIn
 from core.services import (
     DEFAULT_HORIZON_DAYS,
     PROPOSAL_TTL_MINUTES,
@@ -42,6 +42,7 @@ from core.services import (
     _lock_profile,
     _to_engine_events,
     _to_engine_transactions,
+    prefers_keep_purchase,
 )
 
 DEFAULT_MAX_TOOL_TURNS = 5
@@ -172,18 +173,31 @@ def _run_local_fallback(
 
         if resolved_amount is not None:
             penalties = _build_rejection_penalties(user)
+            prefer_keep = prefers_keep_purchase(run.user_constraint)
+            purchase_candidate = engine.PurchaseCandidate(
+                amount_rp=resolved_amount,
+                purchase_date=resolved_date,
+            )
             resolution = engine.resolve_conflicts(
                 actual_balance_rp=actual_balance_rp,
                 reserve_rp=profile.reserve_rp,
                 events=engine_events,
                 today=today,
-                purchase=engine.PurchaseCandidate(
-                    amount_rp=resolved_amount,
-                    purchase_date=resolved_date,
-                ),
+                purchase=purchase_candidate,
                 horizon_days=resolved_horizon,
                 rejection_penalties=penalties,
+                allowed_actions=("keep",) if prefer_keep else None,
             )
+            if prefer_keep and not resolution.options:
+                resolution = engine.resolve_conflicts(
+                    actual_balance_rp=actual_balance_rp,
+                    reserve_rp=profile.reserve_rp,
+                    events=engine_events,
+                    today=today,
+                    purchase=purchase_candidate,
+                    horizon_days=resolved_horizon,
+                    rejection_penalties=penalties,
+                )
             chart_json = resolution.baseline.to_dict()
             trace.append(
                 {
@@ -555,11 +569,13 @@ def start_agent_run(
             f"horizon_days must be one of {engine.ALLOWED_HORIZONS}.",
         )
 
-    if payload.purchase_amount_rp is not None and payload.purchase_amount_rp <= 0:
+    if payload.purchase_amount_rp is not None and (
+        payload.purchase_amount_rp <= 0 or payload.purchase_amount_rp > BIGINT_MAX
+    ):
         raise ApiError(
             422,
             "VALIDATION_ERROR",
-            "purchase_amount_rp must be a positive integer.",
+            "purchase_amount_rp must be a positive integer within BIGINT bounds.",
         )
 
     today = engine.today_jakarta()

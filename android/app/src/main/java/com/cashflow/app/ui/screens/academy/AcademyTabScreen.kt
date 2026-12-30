@@ -1,8 +1,9 @@
 /**
- * Tab Academy bergaya Lagoon: sampul video pelajaran, progres, tombol praktik, dan daftar modul.
+ * Tab Academy (L01): katalog literasi keuangan dengan lencana Pratinjau animasi dan progres dinamis.
  */
 package com.cashflow.app.ui.screens.academy
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,11 +56,13 @@ import com.cashflow.app.ui.theme.LagoonColors
 @Composable
 fun AcademyTabScreen(
     lessons: List<PreviewLesson>,
+    completedLessonIds: Set<Int>,
+    scrollState: ScrollState = rememberScrollState(),
     onLessonClick: (PreviewLesson) -> Unit,
     onPracticeWithAgent: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val completedCount = lessons.count { it.completed }
+    val completedCount = lessons.count { it.id in completedLessonIds }
     val totalCount = lessons.size.coerceAtLeast(1)
     val progressPercent = (completedCount * 100) / totalCount
     val leadLesson = lessons.firstOrNull()
@@ -69,7 +72,7 @@ fun AcademyTabScreen(
         modifier = modifier
             .fillMaxSize()
             .background(LagoonColors.Background)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 22.dp, vertical = 8.dp)
     ) {
         if (leadLesson != null) {
@@ -126,7 +129,7 @@ fun AcademyTabScreen(
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.academy_preview_badge),
+                    text = stringResource(R.string.academy_animation_preview_badge),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = LagoonColors.NavActiveIcon
                 )
@@ -162,7 +165,7 @@ fun AcademyTabScreen(
             }
             Spacer(modifier = Modifier.height(20.dp))
             LagoonPrimaryButton(
-                text = "Coba dengan Agen",
+                text = stringResource(R.string.academy_try_with_agent),
                 onClick = onPracticeWithAgent,
                 leadingContent = {
                     AppWaveLogo(color = Color.White, width = 28.dp, strokeWidthFactor = 5.4f)
@@ -181,6 +184,7 @@ fun AcademyTabScreen(
             HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
 
             nextLessons.forEach { lesson ->
+                val done = lesson.id in completedLessonIds
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -232,16 +236,16 @@ fun AcademyTabScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (lesson.completed) "Selesai" else lesson.durationLabel,
+                            text = if (done) "Selesai" else lesson.durationLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = LagoonColors.Muted
                         )
                     }
 
                     Icon(
-                        imageVector = if (lesson.completed) Icons.Outlined.Check else Icons.Outlined.PlayCircle,
+                        imageVector = if (done) Icons.Outlined.Check else Icons.Outlined.PlayCircle,
                         contentDescription = null,
-                        tint = if (lesson.completed) LagoonColors.Primary else LagoonColors.Ink,
+                        tint = if (done) LagoonColors.Primary else LagoonColors.Ink,
                         modifier = Modifier.size(22.dp)
                     )
                 }
