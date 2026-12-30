@@ -168,10 +168,12 @@ fun ApproveConfirmationDialog(
     actualBalanceRp: Long,
     currentVersion: Int,
     isSubmitting: Boolean,
+    isOffline: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val nextVersion = currentVersion + 1
+    val confirmEnabled = !isSubmitting && !isOffline
     val title = if (pending.option.actionType == "cap") {
         stringResource(R.string.confirm_cap_title, RupiahFormatter.formatDigits(pending.option.purchaseAmountRp))
     } else {
@@ -200,12 +202,12 @@ fun ApproveConfirmationDialog(
         text = { Text(body, style = MaterialTheme.typography.bodyMedium, color = LagoonColors.Ink) },
         confirmButton = {
             TextButton(
-                enabled = !isSubmitting,
+                enabled = confirmEnabled,
                 onClick = onConfirm
             ) {
                 Text(
                     text = if (isSubmitting) stringResource(R.string.state_loading) else stringResource(R.string.action_approve_save),
-                    color = LagoonColors.Primary,
+                    color = if (confirmEnabled) LagoonColors.Primary else LagoonColors.Muted,
                     style = MaterialTheme.typography.labelLarge
                 )
             }

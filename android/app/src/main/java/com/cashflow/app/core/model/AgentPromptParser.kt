@@ -4,7 +4,6 @@
 package com.cashflow.app.core.model
 
 import java.time.LocalDate
-import kotlin.math.roundToLong
 
 private val ALLOWED_HORIZONS = setOf(14, 30, 60, 90)
 private val PURCHASE_KEYWORD_RE =
@@ -46,7 +45,9 @@ object AgentPromptParser {
     }
 
     fun extractAmountRp(text: String): Long? {
-        for (match in AMOUNT_RP_RE.findAll(text)) {
+        // Samarkan tanggal ISO terlebih dahulu agar tahun (mis. 2026) tidak terbaca sebagai nominal Rp.
+        val sanitized = ISO_DATE_RE.replace(text, " ")
+        for (match in AMOUNT_RP_RE.findAll(sanitized)) {
             val whole = match.value.lowercase()
             val numRaw = match.groupValues[1]
             val unit = match.groupValues[2].lowercase()
@@ -57,25 +58,36 @@ object AgentPromptParser {
                 return plain
             }
             val parsed = when (unit) {
-                "juta", "jt" -> {
-                    val normalized = numRaw.replace(',', '.')
-                    val value = normalized.toDoubleOrNull() ?: continue
-                    (value * 1_000_000.0).roundToLong()
-                }
-                "ribu", "rb", "k" -> {
-                    val normalized = numRaw.replace(',', '.')
-                    val value = normalized.toDoubleOrNull() ?: continue
-                    (value * 1_000.0).roundToLong()
-                }
+                "juta", "jt" -> parseScaledInteger(numRaw, scaleDigits = 6)
+                "ribu", "rb", "k" -> parseScaledInteger(numRaw, scaleDigits = 3)
                 else -> {
                     val digitsOnly = numRaw.replace(".", "").replace(",", "")
-                    digitsOnly.toLongOrNull() ?: continue
+                    digitsOnly.toLongOrNull()
                 }
-            }
+            } ?: continue
             if (parsed > 0L) return parsed
         }
         return null
     }
+
+    private fun parseScaledInteger(numRaw: String, scaleDigits: Int): Long? = runCatching {
+        val cleaned = numRaw.trim().replace(" ", "")
+        val normalized = if (scaleDigits == 3) {
+            if (',' in cleaned) cleaned.replace(".", "").replace(',', '.') else cleaned.replace(",", "")
+        } else {
+            val withDots = cleaned.replace(',', '.')
+            if (withDots.count { it == '.' } > 1) withDots.replace(".", "") else withDots
+        }
+        val factor = if (scaleDigits == 3) 1_000L else 1_000_000L
+        if ('.' in normalized) {
+            val (wholeRaw, fracRaw) = normalized.split('.', limit = 2)
+            val wholeLong = if (wholeRaw.isEmpty()) 0L else wholeRaw.toLong()
+            val fracLong = fracRaw.padEnd(scaleDigits, '0').take(scaleDigits).toLong()
+            Math.addExact(Math.multiplyExact(wholeLong, factor), fracLong)
+        } else {
+            Math.multiplyExact(normalized.toLong(), factor)
+        }
+    }.getOrNull()
 
     fun extractDate(text: String, today: LocalDate): LocalDate {
         val lower = text.lowercase()

@@ -350,6 +350,8 @@ class LoginViewModel(
                             }
                         }
                         .onFailure {
+                            // Hapus token demo agar sesi tidak tertinggal jika reset F01 gagal setelah login.
+                            authRepository.clearLocalSession()
                             _uiState.update {
                                 it.copy(
                                     isLoading = false,

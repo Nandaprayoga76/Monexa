@@ -39,4 +39,29 @@ class AgentPromptParserTest {
         assertNull(ambiguous.amountRp)
         assertTrue(ambiguous.isAmbiguousPurchase)
     }
+
+    @Test
+    fun parsePrompt_ignoresIsoDateYearWhenExtractingAmount() {
+        val parsed = AgentPromptParser.parsePrompt("Tanggal 2026-12-31 bisa beli Rp200.000?", today)
+        assertEquals(200_000L, parsed.amountRp)
+        assertEquals(LocalDate.of(2026, 12, 31), parsed.purchaseDate)
+        assertFalse(parsed.isAmbiguousPurchase)
+    }
+
+    @Test
+    fun parsePrompt_isoDateWithoutAmountRemainsAmbiguous() {
+        val parsed = AgentPromptParser.parsePrompt("Tanggal 2026-12-31 bisa beli barang?", today)
+        assertNull(parsed.amountRp)
+        assertEquals(LocalDate.of(2026, 12, 31), parsed.purchaseDate)
+        assertTrue(parsed.isAmbiguousPurchase)
+    }
+
+    @Test
+    fun parsePrompt_integerScalingWithoutFloatPrecisionLoss() {
+        assertEquals(1_500_000L, AgentPromptParser.extractAmountRp("1,5jt"))
+        assertEquals(2_250_000L, AgentPromptParser.extractAmountRp("2.25jt"))
+        assertEquals(12_500L, AgentPromptParser.extractAmountRp("12,5rb"))
+        assertEquals(1_250_000L, AgentPromptParser.extractAmountRp("Rp1.250.000"))
+        assertNull(AgentPromptParser.extractAmountRp("Rp99999999999999999999999"))
+    }
 }

@@ -619,7 +619,10 @@ fun LagoonAppShell(
                 actualBalanceRp = liveBalanceRp,
                 currentVersion = liveState?.version ?: pendingApproval.proposalVersion,
                 isSubmitting = agentState.isSubmittingDecision,
-                onConfirm = { agentViewModel.confirmApproveDecision(liveState) },
+                isOffline = sessionState.isOffline,
+                onConfirm = {
+                    if (!sessionState.isOffline) agentViewModel.confirmApproveDecision(liveState)
+                },
                 onDismiss = agentViewModel::dismissApproveConfirmation
             )
         }
