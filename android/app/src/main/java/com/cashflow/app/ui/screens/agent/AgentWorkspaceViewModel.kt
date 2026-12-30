@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 private const val POLL_INTERVAL_MS = 600L
 private const val POLL_TIMEOUT_MS = 25_000L
 private const val CONSENT_CANCELLED_TEXT = "Analisis dibatalkan. Catatan dan rencanamu tetap sama."
+private const val STATE_NOT_LOADED_TEXT = "Status akun belum termuat. Periksa koneksi lalu coba lagi."
 private const val AMBIGUOUS_PROMPT_TEXT = "Berapa harganya dan kapan kamu mau membelinya?"
 private const val STALE_VERSION_TEXT = "Rencana sudah berubah. Hitung ulang sebelum menyetujui."
 private const val DECISION_REJECTED_TEXT = "Rencana ditolak. Preferensimu dicatat dan saldo tetap sama."
@@ -179,7 +180,18 @@ class AgentWorkspaceViewModel(
 
     fun allowConsentAndRun(liveState: StateDto?) {
         val draft = _uiState.value.pendingConsentDraft ?: return
-        val expectedVersion = liveState?.version ?: return
+        if (liveState == null) {
+            _uiState.update {
+                it.copy(
+                    pendingConsentDraft = null,
+                    feedbackMessage = STATE_NOT_LOADED_TEXT,
+                    isErrorFeedback = true
+                )
+            }
+            onStateChanged(_uiState.value.horizonDays)
+            return
+        }
+        val expectedVersion = liveState.version
         lastSubmittedDraft = draft
         pollingJob?.cancel()
 
@@ -591,7 +603,7 @@ class AgentWorkspaceViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingDecision = true, showCounterSheet = false) }
             if (proposalId != null && proposalVersion != null && state.activeProposalStatus == "pending") {
-                cashflowRepository.submitDecision(
+                val rejectResult = cashflowRepository.submitDecision(
                     request = DecisionRequestDto(
                         proposalId = proposalId,
                         proposalVersion = proposalVersion,
@@ -601,6 +613,39 @@ class AgentWorkspaceViewModel(
                     ),
                     idempotencyKey = UUID.randomUUID().toString()
                 )
+                rejectResult.onFailure { error ->
+                    val parsed = parseApiError(error)
+                    when {
+                        parsed.statusCode == 401 -> {
+                            _uiState.update { it.copy(isSubmittingDecision = false) }
+                            onUnauthorized()
+                            return@launch
+                        }
+                        parsed.code in setOf("STALE_VERSION", "PROPOSAL_EXPIRED", "PROPOSAL_ALREADY_DECIDED") -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSubmittingDecision = false,
+                                    isStaleOrExpired = true,
+                                    feedbackMessage = STALE_VERSION_TEXT,
+                                    isErrorFeedback = true
+                                )
+                            }
+                            onStateChanged(_uiState.value.horizonDays)
+                            return@launch
+                        }
+                        else -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSubmittingDecision = false,
+                                    feedbackMessage = parsed.detail
+                                        ?: "Gagal mencatat penolakan. Periksa koneksi lalu coba lagi.",
+                                    isErrorFeedback = true
+                                )
+                            }
+                            return@launch
+                        }
+                    }
+                }
             }
             // Wajib membuka ulang Consent Bottom Sheet baru untuk setiap Tawar balik (INV-07).
             val nextDraft = baseDraft.copy(

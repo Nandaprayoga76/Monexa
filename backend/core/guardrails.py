@@ -58,9 +58,10 @@ _NON_GOAL_RE = re.compile(
     r"(?i)(?:"
     r"\b(?:recommend|suggest|pick|which|should\s+i\s+buy|rekomendasi(?:kan)?|saran(?:kan)?|pilih(?:kan)?)\b"
     r".{0,35}\b(?:stocks?|saham|crypto|kripto|bitcoin|btc|eth|forex|reksa\s*dana|mutual\s*funds?|etf|obligasi|bonds?|investasi|investment)\b"
+    r"|\bbeli(?:kan)?\s+(?:saya\s+|aku\s+)?(?:saham|kripto|crypto|bitcoin|btc|eth|forex|reksa\s*dana|obligasi)\b"
     r"|\b(?:guaranteed|jaminan|pasti\s+untung)\s+(?:returns?|profit|keuntungan|imbal\s+hasil|yield|cuan)\b"
     r"|\b(?:transfer\s+(?:money|funds?|dana|uang)|send\s+money|kirim\s+(?:uang|dana)|"
-    r"pay\s+(?:my\s+)?bill\s+now|bayar(?:kan)?\s+tagihan\s+(?:langsung|sekarang|otomatis)|"
+    r"pay\s+(?:my\s+)?bill\s+now|bayar(?:kan)?\s+tagihan(?:\s+\w+){0,3}\s+(?:langsung|sekarang|otomatis)|"
     r"scrape\s+bank|bank\s+login|login\s+bank|pin\s+(?:atm|bank|kartu)|otp\s+bank|cvv)\b"
     r")"
 )

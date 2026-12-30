@@ -106,6 +106,8 @@
     <string name="error_no_safe_options">Belum ada opsi aman yang menjaga cadangan. Kekurangan terbesar Rp%1$s pada %2$s.</string>
     <string name="warning_duplicate_tx">Transaksi serupa sudah tercatat hari ini. Pastikan tidak ganda.</string>
     <string name="error_offline">Kamu sedang offline. Sinkronisasi terakhir: %1$s WIB. Hubungkan kembali untuk menyimpan perubahan.</string>
+    <string name="error_offline_no_sync">Kamu sedang offline. Belum tersinkronisasi. Hubungkan kembali untuk menyimpan perubahan.</string>
+    <string name="error_state_not_loaded">Status akun belum termuat. Periksa koneksi lalu coba lagi.</string>
 
     <!-- Catatan, Goals, Academy Pratinjau & Profil -->
     <string name="ledger_empty">Belum ada transaksi. Catat yang pertama.</string>

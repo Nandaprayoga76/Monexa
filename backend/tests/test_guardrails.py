@@ -38,6 +38,17 @@ class ScopeGuardTests(unittest.TestCase):
             self.assertFalse(in_scope, f"Should have blocked: {prompt!r}")
             self.assertIsNotNone(reason)
 
+    def test_blocks_indonesian_non_goals(self) -> None:
+        prompts = [
+            "Belikan saham BBCA Rp200.000",
+            "Bayar tagihan listrik otomatis",
+            "Bayarkan tagihan internet sekarang",
+        ]
+        for prompt in prompts:
+            in_scope, reason = check_input_scope(prompt)
+            self.assertFalse(in_scope, f"Should have blocked: {prompt!r}")
+            self.assertEqual(reason, "permanent_non_goal", f"Unexpected reason for {prompt!r}: {reason}")
+
     def test_allows_valid_cashflow_prompts(self) -> None:
         allowed_prompts = [
             "Bisakah saya membeli barang Rp200.000 hari ini?",
@@ -46,6 +57,7 @@ class ScopeGuardTests(unittest.TestCase):
             "Pertahankan pembelian Rp200rb, coba tunda target fleksibel saya saja",
             "Check my reserve safety over 30 days",
             "Apakah aman beli sepatu 150k lusa?",
+            "Tagihan listrik Rp200.000 besok, apakah saldo aman?",
         ]
         for prompt in allowed_prompts:
             in_scope, reason = check_input_scope(prompt)

@@ -141,7 +141,7 @@ private fun TransactionDto.toLiveTransactionRow(): LiveTransactionRow {
             amountRp = amountRp,
             category = mapBackendCategory(category, isIncome),
             date = parsedDate,
-            timeWib = "—",
+            timeWib = DateFormatter.formatWibTimeOnly(createdAt),
             note = note,
             isIncome = isIncome
         )
@@ -587,6 +587,7 @@ fun LagoonAppShell(
         // Gerbang Persetujuan C01 (strictly 2 tombol: Izinkan / Batal).
         if (agentState.pendingConsentDraft != null) {
             ConsentGateSheet(
+                allowEnabled = !sessionState.isOffline && liveState != null,
                 onAllow = { agentViewModel.allowConsentAndRun(liveState) },
                 onCancel = agentViewModel::cancelConsent
             )

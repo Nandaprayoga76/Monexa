@@ -91,6 +91,60 @@ data class LiveTransactionRow(
     val preview: PreviewTransaction
 )
 
+enum class NotesTotalLabelKind {
+    FILTERED,
+    INCOME,
+    EXPENSE
+}
+
+data class NotesSummary(
+    val filteredList: List<LiveTransactionRow>,
+    val summaryList: List<LiveTransactionRow>,
+    val totalRp: Long,
+    val categoryTotals: List<Map.Entry<PreviewCategory, Long>>,
+    val labelKind: NotesTotalLabelKind
+)
+
+fun computeNotesSummary(
+    allForDate: List<LiveTransactionRow>,
+    typeFilter: TxTypeFilter,
+    categoryFilter: PreviewCategory?
+): NotesSummary {
+    val filteredList = allForDate.filter { row ->
+        val matchesType = when (typeFilter) {
+            TxTypeFilter.ALL -> true
+            TxTypeFilter.EXPENSE -> !row.preview.isIncome
+            TxTypeFilter.INCOME -> row.preview.isIncome
+        }
+        val matchesCategory = categoryFilter == null || row.preview.category == categoryFilter
+        matchesType && matchesCategory
+    }
+    val summaryList = if (typeFilter == TxTypeFilter.ALL && categoryFilter == null) {
+        filteredList.filter { !it.preview.isIncome }
+    } else {
+        filteredList
+    }
+    val totalRp = summaryList.sumOf { it.preview.amountRp }
+    val categoryTotals = summaryList
+        .groupBy { it.preview.category }
+        .mapValues { (_, list) -> list.sumOf { it.preview.amountRp } }
+        .entries
+        .sortedByDescending { it.value }
+    val labelKind = when {
+        categoryFilter != null -> NotesTotalLabelKind.FILTERED
+        typeFilter == TxTypeFilter.INCOME -> NotesTotalLabelKind.INCOME
+        typeFilter == TxTypeFilter.EXPENSE -> NotesTotalLabelKind.FILTERED
+        else -> NotesTotalLabelKind.EXPENSE
+    }
+    return NotesSummary(
+        filteredList = filteredList,
+        summaryList = summaryList,
+        totalRp = totalRp,
+        categoryTotals = categoryTotals,
+        labelKind = labelKind
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NotesTabScreen(
@@ -119,25 +173,18 @@ fun NotesTabScreen(
 ) {
     val context = LocalContext.current
     val hasActiveFilter = selectedTypeFilter != TxTypeFilter.ALL || selectedCategoryFilter != null
-    val filteredList = allTransactionsForDate.filter { row ->
-        val matchesType = when (selectedTypeFilter) {
-            TxTypeFilter.ALL -> true
-            TxTypeFilter.EXPENSE -> !row.preview.isIncome
-            TxTypeFilter.INCOME -> row.preview.isIncome
-        }
-        val matchesCategory = selectedCategoryFilter == null || row.preview.category == selectedCategoryFilter
-        matchesType && matchesCategory
-    }
-    val totalRp = filteredList.sumOf { it.preview.amountRp }
-    val categoryTotals = filteredList
-        .groupBy { it.preview.category }
-        .mapValues { (_, list) -> list.sumOf { it.preview.amountRp } }
-        .entries
-        .sortedByDescending { it.value }
-    val totalLabel = when {
-        hasActiveFilter -> stringResource(R.string.notes_filtered_total)
-        selectedTypeFilter == TxTypeFilter.INCOME -> stringResource(R.string.notes_income_total)
-        else -> stringResource(R.string.notes_expense_total)
+    val summary = computeNotesSummary(
+        allForDate = allTransactionsForDate,
+        typeFilter = selectedTypeFilter,
+        categoryFilter = selectedCategoryFilter
+    )
+    val filteredList = summary.filteredList
+    val totalRp = summary.totalRp
+    val categoryTotals = summary.categoryTotals
+    val totalLabel = when (summary.labelKind) {
+        NotesTotalLabelKind.FILTERED -> stringResource(R.string.notes_filtered_total)
+        NotesTotalLabelKind.INCOME -> stringResource(R.string.notes_income_total)
+        NotesTotalLabelKind.EXPENSE -> stringResource(R.string.notes_expense_total)
     }
 
     Column(

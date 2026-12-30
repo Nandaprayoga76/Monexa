@@ -16,6 +16,8 @@ private val DISPLAY_DATE_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("id-ID"))
 private val DISPLAY_DATETIME_WIB_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("d MMM yyyy · HH.mm", Locale.forLanguageTag("id-ID"))
+private val DISPLAY_TIME_WIB_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH.mm", Locale.forLanguageTag("id-ID"))
 
 object DateFormatter {
     fun todayJakarta(): LocalDate = LocalDate.now(JAKARTA_ZONE)
@@ -34,9 +36,14 @@ object DateFormatter {
         return "${instant.atZone(JAKARTA_ZONE).format(DISPLAY_DATETIME_WIB_FORMATTER)} WIB"
     }
 
+    fun formatWibTimeOnly(isoUtcTimestamp: String): String {
+        val instant = runCatching { Instant.parse(isoUtcTimestamp) }.getOrNull()
+            ?: return "—"
+        return instant.atZone(JAKARTA_ZONE).format(DISPLAY_TIME_WIB_FORMATTER)
+    }
+
     fun formatNowWibTime(): String {
-        val pattern = DateTimeFormatter.ofPattern("HH.mm", Locale.forLanguageTag("id-ID"))
-        return Instant.now().atZone(JAKARTA_ZONE).format(pattern)
+        return Instant.now().atZone(JAKARTA_ZONE).format(DISPLAY_TIME_WIB_FORMATTER)
     }
 
     fun formatShortDayLabel(todayIso: String, targetIso: String): String {

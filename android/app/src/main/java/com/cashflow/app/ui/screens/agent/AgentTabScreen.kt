@@ -115,7 +115,7 @@ fun AgentTabScreen(
                 topContent()
             }
 
-            if (isOffline && !lastSyncedWib.isNullOrBlank()) {
+            if (isOffline) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -123,8 +123,13 @@ fun AgentTabScreen(
                         .background(LagoonColors.DangerSurface)
                         .padding(12.dp)
                 ) {
+                    val offlineText = if (!lastSyncedWib.isNullOrBlank()) {
+                        stringResource(R.string.error_offline, lastSyncedWib)
+                    } else {
+                        stringResource(R.string.error_offline_no_sync)
+                    }
                     Text(
-                        text = stringResource(R.string.error_offline, lastSyncedWib),
+                        text = offlineText,
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = LagoonColors.DangerText
                     )
@@ -256,7 +261,8 @@ fun AgentTabScreen(
                 selectedOptionId = workspaceState.selectedOptionId,
                 agendaEvents = agendaEvents,
                 isStaleOrExpired = workspaceState.isStaleOrExpired,
-                isSubmitting = workspaceState.isSubmittingDecision || isOffline,
+                isSubmitting = workspaceState.isSubmittingDecision,
+                isOffline = isOffline,
                 onSelectOption = onSelectOption,
                 onApproveClick = onApproveOption,
                 onRejectClick = onRejectProposal,

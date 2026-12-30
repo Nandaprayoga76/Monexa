@@ -34,6 +34,7 @@ import com.cashflow.app.ui.theme.LagoonColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConsentGateSheet(
+    allowEnabled: Boolean = true,
     onAllow: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -99,6 +100,7 @@ fun ConsentGateSheet(
             Spacer(modifier = Modifier.height(6.dp))
             LagoonPrimaryButton(
                 text = stringResource(R.string.action_allow_monexa_ai, AppConfig.APP_NAME),
+                enabled = allowEnabled,
                 onClick = onAllow
             )
             LagoonSecondaryButton(

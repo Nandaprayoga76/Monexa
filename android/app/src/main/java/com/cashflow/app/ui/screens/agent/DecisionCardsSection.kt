@@ -46,6 +46,7 @@ fun DecisionCardsSection(
     agendaEvents: List<AgendaEventDto>,
     isStaleOrExpired: Boolean,
     isSubmitting: Boolean,
+    isOffline: Boolean = false,
     onSelectOption: (String) -> Unit,
     onApproveClick: (ProposalOptionModel) -> Unit,
     onRejectClick: () -> Unit,
@@ -54,6 +55,7 @@ fun DecisionCardsSection(
     modifier: Modifier = Modifier
 ) {
     if (options.isEmpty() && !isStaleOrExpired) return
+    val actionsEnabled = !isSubmitting && !isOffline
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -130,11 +132,12 @@ fun DecisionCardsSection(
                             color = LagoonColors.Ink
                         )
                     }
-                    if (!isStaleOrExpired && !isSubmitting) {
+                    if (!isStaleOrExpired) {
                         Spacer(modifier = Modifier.height(4.dp))
                         LagoonPrimaryButton(
                             text = stringResource(R.string.action_approve_save),
-                            onClick = { onApproveClick(opt) }
+                            enabled = actionsEnabled,
+                            onClick = { if (actionsEnabled) onApproveClick(opt) }
                         )
                     }
                 }
@@ -147,13 +150,15 @@ fun DecisionCardsSection(
                 ) {
                     LagoonSecondaryButton(
                         text = stringResource(R.string.action_counter),
-                        onClick = { if (!isSubmitting) onCounterClick() },
+                        enabled = actionsEnabled,
+                        onClick = { if (actionsEnabled) onCounterClick() },
                         modifier = Modifier.weight(1f)
                     )
                     LagoonSecondaryButton(
                         text = stringResource(R.string.action_reject),
                         isDanger = true,
-                        onClick = { if (!isSubmitting) onRejectClick() },
+                        enabled = actionsEnabled,
+                        onClick = { if (actionsEnabled) onRejectClick() },
                         modifier = Modifier.weight(1f)
                     )
                 }
