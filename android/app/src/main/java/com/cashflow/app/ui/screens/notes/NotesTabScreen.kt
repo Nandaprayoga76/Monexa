@@ -533,7 +533,8 @@ fun NotesTabScreen(
             )
         } else {
             upcomingAgenda.forEach { ev ->
-                val isRealized = ev.realizedTxId != null
+                val isRealized = ev.realizedTxId != null ||
+                    (ev.repeatRule.preset == "none" && ev.realizedDates.contains(ev.dueDate))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

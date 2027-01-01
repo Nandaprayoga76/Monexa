@@ -474,11 +474,12 @@ def _compute_dedup_hash(
     amount_rp: int,
     category: str,
     tx_date: date,
+    title: str,
     note: str,
 ) -> str:
     raw = (
         f"{user_id}|{tx_type}|{amount_rp}|{category.strip().lower()}|"
-        f"{tx_date.isoformat()}|{note.strip().lower()}"
+        f"{tx_date.isoformat()}|{title.strip().lower()}|{note.strip().lower()}"
     )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -1283,7 +1284,10 @@ class AgentToolRuntime:
                 if params.get("note") is not None
                 else ""
             )
-            dedup_hash = _compute_dedup_hash(self._user.id, tx_type, amount_rp, category, tx_date, note)
+            effective_title = (title or note or category)[:MAX_TITLE_CHARS]
+            dedup_hash = _compute_dedup_hash(
+                self._user.id, tx_type, amount_rp, category, tx_date, effective_title, note
+            )
             duplicate_warning = Transaction.objects.filter(user=self._user, dedup_hash=dedup_hash).exists()
             balance_delta_rp = amount_rp if tx_type == "income" else -amount_rp
             canonical = {
@@ -1490,7 +1494,9 @@ class AgentToolRuntime:
                 else f"Realized: {ev.title}"
             )
             tx_type = "income" if ev.kind in engine.INCOME_KINDS else "expense"
-            dedup_hash = _compute_dedup_hash(self._user.id, tx_type, ev.amount_rp, category, tx_date, note)
+            dedup_hash = _compute_dedup_hash(
+                self._user.id, tx_type, ev.amount_rp, category, tx_date, ev.title, note
+            )
             duplicate_warning = Transaction.objects.filter(user=self._user, dedup_hash=dedup_hash).exists()
             balance_delta_rp = ev.amount_rp if tx_type == "income" else -ev.amount_rp
             canonical = {
@@ -1626,7 +1632,13 @@ class AgentToolRuntime:
                 else f"Setoran target: {goal.title}"
             )
             dedup_hash = _compute_dedup_hash(
-                self._user.id, "expense", amount_rp, "tabungan", tx_date, note
+                self._user.id,
+                "expense",
+                amount_rp,
+                "tabungan",
+                tx_date,
+                f"Tabungan: {goal.title}"[:MAX_TITLE_CHARS],
+                note,
             )
             duplicate_warning = Transaction.objects.filter(user=self._user, dedup_hash=dedup_hash).exists()
             balance_delta_rp = -amount_rp
