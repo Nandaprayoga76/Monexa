@@ -59,7 +59,7 @@ fun LagoonHomeHeader(
             LagoonColors.HeroEnd
         )
     )
-    val greeting = if (firstName.isBlank()) "Hai!" else "Hai, $firstName"
+    val greeting = if (firstName.isBlank()) "Halo." else "Halo, $firstName."
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -170,6 +170,8 @@ fun LagoonAuthHeader(
 fun LagoonTopBar(
     title: String,
     modifier: Modifier = Modifier,
+    onBackClick: (() -> Unit)? = null,
+    backContentDescription: String = "Kembali",
     trailingAction: @Composable (() -> Unit)? = null
 ) {
     Row(
@@ -177,10 +179,28 @@ fun LagoonTopBar(
             .fillMaxWidth()
             .background(LagoonColors.Background)
             .statusBarsPadding()
-            .padding(horizontal = 22.dp, vertical = 14.dp),
+            .padding(
+                start = if (onBackClick != null) 10.dp else 22.dp,
+                end = 22.dp,
+                top = 14.dp,
+                bottom = 14.dp
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
+        if (onBackClick != null) {
+            IconButton(
+                onClick = onBackClick,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = backContentDescription,
+                    tint = LagoonColors.Ink
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.headlineLarge,

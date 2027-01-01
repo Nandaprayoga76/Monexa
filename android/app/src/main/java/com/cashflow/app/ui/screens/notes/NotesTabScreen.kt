@@ -1,5 +1,6 @@
 /**
- * Tab Catatan live: filter jenis/kategori, privasi TalkBack baris, agenda, saved plans, dan riwayat agen.
+ * Tab Catatan v2.0: ringkasan arus kas, pencarian lokal, filter jenis/kategori,
+ * daftar dikelompokkan per tanggal dengan privasi catatan dan TalkBack sesuai AC-03.
  */
 package com.cashflow.app.ui.screens.notes
 
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -33,21 +35,22 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.TwoWheeler
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -56,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -63,6 +67,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +83,8 @@ import com.cashflow.app.ui.preview.PreviewCategory
 import com.cashflow.app.ui.preview.PreviewTransaction
 import com.cashflow.app.ui.theme.LagoonColors
 import java.time.LocalDate
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class TxTypeFilter {
@@ -104,6 +112,29 @@ data class NotesSummary(
     val categoryTotals: List<Map.Entry<PreviewCategory, Long>>,
     val labelKind: NotesTotalLabelKind
 )
+
+data class NotesCashflowSummary(
+    val totalIncomeRp: Long,
+    val totalExpenseRp: Long,
+    val netCashflowRp: Long
+)
+
+fun computeNotesCashflowSummary(rows: List<LiveTransactionRow>): NotesCashflowSummary {
+    var totalIncome = 0L
+    var totalExpense = 0L
+    rows.forEach { row ->
+        if (row.preview.isIncome) {
+            totalIncome += row.preview.amountRp
+        } else {
+            totalExpense += row.preview.amountRp
+        }
+    }
+    return NotesCashflowSummary(
+        totalIncomeRp = totalIncome,
+        totalExpenseRp = totalExpense,
+        netCashflowRp = totalIncome - totalExpense
+    )
+}
 
 fun computeNotesSummary(
     allForDate: List<LiveTransactionRow>,
@@ -169,118 +200,115 @@ fun NotesTabScreen(
     onAddAgendaClick: () -> Unit,
     onAgendaClick: (AgendaEventDto) -> Unit,
     onRunHistoryClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    searchQuery: String = "",
+    onSearchQueryChange: ((String) -> Unit)? = null,
+    groupByDate: Boolean = false
 ) {
     val context = LocalContext.current
-    val hasActiveFilter = selectedTypeFilter != TxTypeFilter.ALL || selectedCategoryFilter != null
+    val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
+    val hasActiveFilter = selectedTypeFilter != TxTypeFilter.ALL ||
+        selectedCategoryFilter != null ||
+        normalizedQuery.isNotEmpty()
+
     val summary = computeNotesSummary(
         allForDate = allTransactionsForDate,
         typeFilter = selectedTypeFilter,
         categoryFilter = selectedCategoryFilter
     )
-    val filteredList = summary.filteredList
+    val displayedTransactions = if (normalizedQuery.isEmpty()) {
+        summary.filteredList
+    } else {
+        summary.filteredList.filter { row ->
+            val tx = row.preview
+            tx.title.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+                tx.category.label.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+                tx.note.lowercase(Locale.ROOT).contains(normalizedQuery)
+        }
+    }
+    val cashflowSummary = computeNotesCashflowSummary(
+        if (hasActiveFilter) displayedTransactions else allTransactionsForDate
+    )
+    val shouldGroupByDate = groupByDate ||
+        onSearchQueryChange != null ||
+        displayedTransactions.map { it.preview.date }.distinct().size > 1
+    val sortedTransactions = displayedTransactions.sortedWith(
+        compareByDescending<LiveTransactionRow> { it.preview.date }
+            .thenByDescending { it.preview.timeWib }
+            .thenByDescending { it.createdAtIso }
+    )
     val totalRp = summary.totalRp
     val categoryTotals = summary.categoryTotals
-    val totalLabel = when (summary.labelKind) {
-        NotesTotalLabelKind.FILTERED -> stringResource(R.string.notes_filtered_total)
-        NotesTotalLabelKind.INCOME -> stringResource(R.string.notes_income_total)
-        NotesTotalLabelKind.EXPENSE -> stringResource(R.string.notes_expense_total)
-    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(LagoonColors.Background)
             .verticalScroll(scrollState)
-            .padding(horizontal = 22.dp, vertical = 8.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        if (!groupByDate) {
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(role = Role.Button, onClick = onOpenDatePicker)
-                    .padding(end = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.CalendarToday,
-                    contentDescription = null,
-                    tint = LagoonColors.Ink,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = LagoonSampleData.formatFullDate(selectedDate),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = LagoonColors.Ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row {
-                IconButton(onClick = onPreviousDay, modifier = Modifier.size(48.dp)) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onOpenDatePicker)
+                        .padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                        contentDescription = "Hari sebelumnya",
-                        tint = LagoonColors.Ink
+                        imageVector = Icons.Outlined.CalendarToday,
+                        contentDescription = null,
+                        tint = LagoonColors.Ink,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = LagoonSampleData.formatFullDate(selectedDate),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = LagoonColors.Ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onNextDay, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = "Hari berikutnya",
-                        tint = LagoonColors.Ink
-                    )
+                Row {
+                    IconButton(onClick = onPreviousDay, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                            contentDescription = "Hari sebelumnya",
+                            tint = LagoonColors.Ink
+                        )
+                    }
+                    IconButton(onClick = onNextDay, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = "Hari berikutnya",
+                            tint = LagoonColors.Ink
+                        )
+                    }
                 }
             }
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
-        HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
-
-        Spacer(modifier = Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TypeChip(
-                label = stringResource(R.string.notes_filter_all),
-                selected = selectedTypeFilter == TxTypeFilter.ALL,
-                onClick = { onSelectTypeFilter(TxTypeFilter.ALL) }
-            )
-            TypeChip(
-                label = stringResource(R.string.notes_filter_expense),
-                selected = selectedTypeFilter == TxTypeFilter.EXPENSE,
-                onClick = { onSelectTypeFilter(TxTypeFilter.EXPENSE) }
-            )
-            TypeChip(
-                label = stringResource(R.string.notes_filter_income),
-                selected = selectedTypeFilter == TxTypeFilter.INCOME,
-                onClick = { onSelectTypeFilter(TxTypeFilter.INCOME) }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-        Text(
-            text = totalLabel,
-            style = MaterialTheme.typography.bodyMedium,
-            color = LagoonColors.Muted
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = RupiahFormatter.format(totalRp),
-            style = MaterialTheme.typography.displaySmall,
-            color = LagoonColors.Ink
+        // Tumpukan kartu ringkasan sesuai Prototype 2: Pemasukan + Pengeluaran + Arus kas bersih.
+        NotesSummaryStack(
+            summary = cashflowSummary,
+            isFiltered = hasActiveFilter
         )
 
         if (totalRp > 0L) {
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(19.dp)
+                    .height(12.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(LagoonColors.RingBackground)
             ) {
@@ -295,10 +323,10 @@ fun NotesTabScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 categoryTotals.forEach { (category, amount) ->
@@ -315,13 +343,13 @@ fun NotesTabScreen(
                                 role = Role.Button,
                                 onClick = { onToggleCategoryFilter(category) }
                             )
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(category.color)
                         )
@@ -337,17 +365,31 @@ fun NotesTabScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+        if (onSearchQueryChange != null) {
+            LedgerSearchPill(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        CompactTypeSwitcher(
+            selectedFilter = selectedTypeFilter,
+            onSelectFilter = onSelectTypeFilter
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = buildString {
-                    append("${filteredList.size} transaksi")
+                    append("${sortedTransactions.size} transaksi")
                     if (selectedCategoryFilter != null) append(" · ${selectedCategoryFilter.label}")
                 },
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -364,17 +406,28 @@ fun NotesTabScreen(
         HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
 
         if (hasActiveFilter) {
-            Text(
-                text = "Tampilkan semua",
-                style = MaterialTheme.typography.labelLarge,
-                color = LagoonColors.LinkText,
+            Box(
                 modifier = Modifier
-                    .clickable(role = Role.Button, onClick = onClearFilter)
-                    .padding(vertical = 12.dp)
-            )
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) {
+                        onClearFilter()
+                        if (onSearchQueryChange != null && searchQuery.isNotEmpty()) {
+                            onSearchQueryChange("")
+                        }
+                    }
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = "Tampilkan semua",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LagoonColors.LinkText
+                )
+            }
         }
 
-        if (filteredList.isEmpty()) {
+        if (sortedTransactions.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -389,7 +442,11 @@ fun NotesTabScreen(
                     modifier = Modifier.size(38.dp)
                 )
                 Text(
-                    text = stringResource(R.string.ledger_empty),
+                    text = if (normalizedQuery.isNotEmpty()) {
+                        "Tidak ada transaksi yang cocok."
+                    } else {
+                        stringResource(R.string.ledger_empty)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = LagoonColors.Muted,
                     textAlign = TextAlign.Center
@@ -409,53 +466,41 @@ fun NotesTabScreen(
                     )
                 }
             }
-        } else {
-            filteredList.forEach { row ->
-                val tx = row.preview
-                val requester = rowFocusRequesters[row.backendId]
-                val a11yLabel = context.getString(
-                    R.string.a11y_ledger_row,
-                    tx.title,
-                    RupiahFormatter.formatDigits(tx.amountRp)
-                )
-                // Baris daftar ketat: hanya ikon, judul, dan nominal; TalkBack tidak membocorkan jam/kategori/catatan.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 68.dp)
-                        .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
-                        .focusable()
-                        .clearAndSetSemantics {
-                            contentDescription = a11yLabel
-                            role = Role.Button
-                        }
-                        .clickable(role = Role.Button, onClick = { onTransactionClick(row) })
-                        .padding(vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(15.dp)
-                ) {
-                    Icon(
-                        imageVector = transactionIcon(tx),
-                        contentDescription = null,
-                        tint = LagoonColors.Ink,
-                        modifier = Modifier.size(25.dp)
-                    )
+        } else if (shouldGroupByDate) {
+            val grouped = sortedTransactions.groupBy { it.preview.date }
+            val dates = grouped.keys.sortedDescending()
+            dates.forEachIndexed { groupIndex, date ->
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = tx.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        text = LagoonSampleData.formatFullDate(date),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = LagoonColors.Ink,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = (if (tx.isIncome) "+" else "") + RupiahFormatter.format(tx.amountRp),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (tx.isIncome) LagoonColors.Primary else LagoonColors.Ink
-                    )
+                    grouped[date].orEmpty().forEach { row ->
+                        LedgerTransactionRow(
+                            row = row,
+                            requester = rowFocusRequesters[row.backendId],
+                            context = context,
+                            onClick = { onTransactionClick(row) }
+                        )
+                    }
                 }
-                HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+                if (groupIndex < dates.lastIndex) {
+                    HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+                }
+            }
+        } else {
+            sortedTransactions.forEachIndexed { index, row ->
+                LedgerTransactionRow(
+                    row = row,
+                    requester = rowFocusRequesters[row.backendId],
+                    context = context,
+                    onClick = { onTransactionClick(row) }
+                )
+                if (index < sortedTransactions.lastIndex) {
+                    HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+                }
             }
         }
 
@@ -597,22 +642,319 @@ fun NotesTabScreen(
 }
 
 @Composable
-private fun TypeChip(
-    label: String,
-    selected: Boolean,
+private fun NotesSummaryStack(
+    summary: NotesCashflowSummary,
+    isFiltered: Boolean
+) {
+    val netText = formatSignedNet(summary.netCashflowRp)
+    val netColor = when {
+        summary.netCashflowRp > 0L -> LagoonColors.Primary
+        summary.netCashflowRp < 0L -> LagoonColors.DangerText
+        else -> LagoonColors.Ink
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(20.dp),
+                color = LagoonColors.ElevatedSurface,
+                shadowElevation = 1.dp
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text(
+                        text = "Pemasukan",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = LagoonColors.Muted
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = RupiahFormatter.format(summary.totalIncomeRp),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = LagoonColors.Primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(20.dp),
+                color = LagoonColors.ElevatedSurface,
+                shadowElevation = 1.dp
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text(
+                        text = "Pengeluaran",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = LagoonColors.Muted
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = RupiahFormatter.format(summary.totalExpenseRp),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = LagoonColors.DangerText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = LagoonColors.ElevatedSurface,
+            shadowElevation = 1.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = if (isFiltered) {
+                        "Arus kas bersih · ${stringResource(R.string.notes_filtered_total)}"
+                    } else {
+                        "Arus kas bersih"
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = LagoonColors.Muted,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = netText,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = netColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerSearchPill(
+    query: String,
+    onQueryChange: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(LagoonColors.Line)
+            .padding(start = 16.dp, end = if (query.isNotEmpty()) 4.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (query.isEmpty()) {
+                Text(
+                    text = "Cari transaksi…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LagoonColors.Placeholder,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = LagoonColors.Ink),
+                cursorBrush = SolidColor(LagoonColors.Primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp)
+                    .semantics { contentDescription = "Cari transaksi" }
+            )
+        }
+        if (query.isNotEmpty()) {
+            IconButton(
+                onClick = { onQueryChange("") },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Hapus pencarian",
+                    tint = LagoonColors.Muted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = LagoonColors.Muted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactTypeSwitcher(
+    selectedFilter: TxTypeFilter,
+    onSelectFilter: (TxTypeFilter) -> Unit
+) {
+    val options = listOf(
+        TxTypeFilter.ALL to stringResource(R.string.notes_filter_all),
+        TxTypeFilter.INCOME to stringResource(R.string.notes_filter_income),
+        TxTypeFilter.EXPENSE to stringResource(R.string.notes_filter_expense)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(LagoonColors.Line)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        options.forEach { (filter, label) ->
+            val isSelected = selectedFilter == filter
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (isSelected) LagoonColors.ElevatedSurface else Color.Transparent
+                    )
+                    .semantics {
+                        role = Role.Tab
+                        selected = isSelected
+                    }
+                    .clickable(role = Role.Tab, onClick = { onSelectFilter(filter) })
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (isSelected) LagoonColors.Ink else LagoonColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerTransactionRow(
+    row: LiveTransactionRow,
+    requester: FocusRequester?,
+    context: android.content.Context,
     onClick: () -> Unit
 ) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label) },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = LagoonColors.Primary,
-            selectedLabelColor = Color.White,
-            containerColor = LagoonColors.ChipSurface,
-            labelColor = LagoonColors.Ink
-        )
+    val tx = row.preview
+    val signedAmount = formatSignedTransactionAmount(amountRp = tx.amountRp, isIncome = tx.isIncome)
+    // AC-03: catatan pribadi disembunyikan dari baris daftar dan tidak pernah dibacakan TalkBack.
+    val a11yLabel = context.getString(
+        R.string.a11y_ledger_row_v2,
+        tx.title,
+        signedAmount,
+        "${tx.category.label} ${tx.timeWib} WIB"
     )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
+            .focusable()
+            .clearAndSetSemantics {
+                contentDescription = a11yLabel
+                role = Role.Button
+            }
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tx.category.color),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = transactionIcon(tx),
+                contentDescription = null,
+                tint = categoryBadgeIconTint(tx.category),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = tx.title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                color = LagoonColors.Ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "${tx.category.label} • ${tx.timeWib} WIB",
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = LagoonColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = signedAmount,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                color = if (tx.isIncome) LagoonColors.Primary else LagoonColors.DangerText,
+                maxLines = 1
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = LagoonColors.Muted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+private fun formatSignedTransactionAmount(amountRp: Long, isIncome: Boolean): String {
+    val absAmount = abs(amountRp)
+    return if (isIncome) {
+        "+${RupiahFormatter.format(absAmount)}"
+    } else {
+        RupiahFormatter.format(-absAmount)
+    }
+}
+
+private fun formatSignedNet(netRp: Long): String = when {
+    netRp > 0L -> "+${RupiahFormatter.format(netRp)}"
+    netRp < 0L -> RupiahFormatter.format(netRp)
+    else -> RupiahFormatter.format(0L)
+}
+
+private fun categoryBadgeIconTint(category: PreviewCategory): Color = when (category) {
+    PreviewCategory.LAINNYA,
+    PreviewCategory.KESEHATAN,
+    PreviewCategory.HIBURAN -> LagoonColors.Ink
+    else -> Color.White
 }
 
 private fun agendaKindLabel(kind: String): String = when (kind) {

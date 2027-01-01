@@ -1,5 +1,6 @@
 /**
- * Tab Profil (P01): identitas, preferensi, pengingat & notifikasi opt-in, privasi agen statis, dan keluar.
+ * Layar Profil v2.0: kartu identitas, preferensi saldo/cadangan, pengingat & notifikasi opt-in,
+ * kendali privasi agen (termasuk sakelar izin Cloud AI bila disediakan), simulasi defisit demo, dan keluar.
  */
 package com.cashflow.app.ui.screens.profile
 
@@ -9,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,15 +30,18 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -51,6 +56,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cashflow.app.R
 import com.cashflow.app.core.config.AppConfig
@@ -75,146 +81,274 @@ fun ProfileTabScreen(
     onOpenPrivacy: () -> Unit,
     onOpenResetDemo: () -> Unit,
     onLogout: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    username: String = "",
+    aiConsentGranted: Boolean = false,
+    onToggleAiConsent: (() -> Unit)? = null,
+    deficitModeActive: Boolean = false,
+    onToggleDeficitMode: (() -> Unit)? = null,
+    reserveSummaryLabel: String? = null
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(LagoonColors.Background)
             .verticalScroll(scrollState)
-            .padding(horizontal = 22.dp, vertical = 8.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp, bottom = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(17.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = LagoonColors.ElevatedSurface,
+            shadowElevation = 1.dp
         ) {
-            ProfileAvatar(size = 74.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = profileName,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = LagoonColors.Ink
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = if (isDemo) {
-                        stringResource(R.string.demo_badge_label)
-                    } else {
-                        AppConfig.APP_NAME
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LagoonColors.Muted
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                ProfileAvatar(size = 60.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = profileName,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = LagoonColors.Ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (username.isNotBlank()) {
+                        Text(
+                            text = "@$username",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LagoonColors.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (!isDemo) {
+                        Text(
+                            text = AppConfig.APP_NAME,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LagoonColors.Muted
+                        )
+                    }
+                    if (isDemo) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LagoonColors.NavActivePill)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.demo_badge_label),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = LagoonColors.NavActiveIcon
+                            )
+                        }
+                    }
+                }
             }
         }
-        HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
 
         SectionHeading("Preferensi")
-        HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
-        SettingRow(Icons.Outlined.Payments, "Saldo dan cadangan", onClick = onOpenCashSettings)
-        SettingRow(Icons.Outlined.LocalOffer, "Kategori transaksi", onClick = onOpenCategories)
-        SettingRow(
-            icon = Icons.Outlined.Alarm,
-            label = "Pengingat harian",
-            value = reminderStatusLabel,
-            onClick = onOpenReminder
-        )
-        SettingRow(
-            icon = Icons.Outlined.NotificationsNone,
-            label = stringResource(R.string.notifications_title),
-            value = if (notificationCount > 0) notificationCount.toString() else null,
-            onClick = onOpenNotifications
-        )
-
-        SectionHeading("Privasi Agen")
-        HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 66.dp)
-                .semantics {
-                    toggleableState = if (historyEnabled) ToggleableState.On else ToggleableState.Off
-                }
-                .clickable(role = Role.Switch, onClick = onToggleHistory)
-                .padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Storage,
-                contentDescription = null,
-                tint = LagoonColors.Ink,
-                modifier = Modifier.size(23.dp)
+        SettingsGroupCard {
+            SettingRow(
+                icon = Icons.Outlined.Payments,
+                label = "Saldo dan cadangan",
+                value = reserveSummaryLabel,
+                onClick = onOpenCashSettings
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Gunakan riwayat",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = LagoonColors.Ink
+            HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+            SettingRow(
+                icon = Icons.Outlined.LocalOffer,
+                label = "Kategori transaksi",
+                onClick = onOpenCategories
+            )
+            HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+            SettingRow(
+                icon = Icons.Outlined.Alarm,
+                label = "Pengingat harian",
+                value = reminderStatusLabel,
+                onClick = onOpenReminder
+            )
+            HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+            SettingRow(
+                icon = Icons.Outlined.NotificationsNone,
+                label = stringResource(R.string.notifications_title),
+                value = if (notificationCount > 0) notificationCount.toString() else null,
+                onClick = onOpenNotifications
+            )
+        }
+
+        SectionHeading(stringResource(R.string.profile_privacy_agent_section))
+        SettingsGroupCard {
+            SwitchSettingRow(
+                icon = Icons.Outlined.Storage,
+                iconTint = LagoonColors.Primary,
+                label = stringResource(R.string.profile_use_history),
+                subtitle = "Untuk perbandingan kebiasaan belanja.",
+                checked = historyEnabled,
+                onToggle = onToggleHistory
+            )
+            HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+            SettingRow(
+                icon = Icons.Outlined.CalendarToday,
+                label = stringResource(R.string.profile_behavior_period),
+                value = "$periodDays hari",
+                onClick = onOpenPeriod
+            )
+            HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+            if (onToggleAiConsent != null) {
+                SwitchSettingRow(
+                    icon = Icons.Outlined.VerifiedUser,
+                    iconTint = LagoonColors.Primary,
+                    label = stringResource(R.string.profile_ai_consent_toggle, AppConfig.APP_NAME),
+                    subtitle = if (aiConsentGranted) {
+                        "Aktif untuk sesi ini. Ketuk untuk mencabut."
+                    } else {
+                        "Minta izin sebelum setiap analisis AI."
+                    },
+                    checked = aiConsentGranted,
+                    onToggle = onToggleAiConsent
                 )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "Untuk perbandingan kebiasaan belanja.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LagoonColors.Muted
+                HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+                SettingRow(
+                    icon = Icons.Outlined.Shield,
+                    label = "Privasi data",
+                    onClick = onOpenPrivacy
+                )
+            } else {
+                // Fallback statis bila pemanggil belum mengaktifkan sakelar izin sesi.
+                SettingRow(
+                    icon = Icons.Outlined.Shield,
+                    label = "Privasi data",
+                    value = stringResource(R.string.profile_ai_consent_info),
+                    onClick = onOpenPrivacy
                 )
             }
-            LagoonSwitch(checked = historyEnabled)
         }
-        HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
-        SettingRow(
-            icon = Icons.Outlined.CalendarToday,
-            label = "Periode acuan",
-            value = "$periodDays hari",
-            onClick = onOpenPeriod
-        )
-        // Pernyataan statis tanpa sakelar agar izin AI per-eksekusi tidak pernah dapat dimatikan.
-        SettingRow(
-            icon = Icons.Outlined.Shield,
-            label = "Privasi data",
-            value = stringResource(R.string.profile_ai_consent_info),
-            onClick = onOpenPrivacy
-        )
 
-        SectionHeading("Aplikasi")
-        HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
-        if (isDemo) {
+        SectionHeading("Mode Demo & Aplikasi")
+        SettingsGroupCard {
+            if (isDemo && onToggleDeficitMode != null) {
+                SwitchSettingRow(
+                    icon = Icons.Outlined.ErrorOutline,
+                    iconTint = LagoonColors.DangerText,
+                    label = "Simulasi Mode Defisit",
+                    subtitle = "Aktifkan contoh peringatan tagihan berisiko.",
+                    checked = deficitModeActive,
+                    onToggle = onToggleDeficitMode
+                )
+                HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+            }
+            if (isDemo) {
+                SettingRow(
+                    icon = Icons.Outlined.RestartAlt,
+                    iconTint = LagoonColors.DangerText,
+                    label = stringResource(R.string.action_reset_f01),
+                    onClick = onOpenResetDemo
+                )
+                HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
+            }
             SettingRow(
-                Icons.Outlined.RestartAlt,
-                stringResource(R.string.action_reset_f01),
-                onClick = onOpenResetDemo
+                icon = Icons.AutoMirrored.Outlined.Logout,
+                iconTint = LagoonColors.Muted,
+                label = stringResource(R.string.action_logout),
+                onClick = onLogout
             )
         }
-        SettingRow(
-            icon = Icons.AutoMirrored.Outlined.Logout,
-            label = stringResource(R.string.action_logout),
-            onClick = onLogout
-        )
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         Text(
-            text = "${AppConfig.APP_NAME}\n${stringResource(R.string.profile_ai_consent_info)}.",
+            text = if (onToggleAiConsent != null) {
+                "${AppConfig.APP_NAME}\n${stringResource(R.string.consent_session_note)}"
+            } else {
+                "${AppConfig.APP_NAME}\n${stringResource(R.string.profile_ai_consent_info)}."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = LagoonColors.Muted,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
 @Composable
 private fun SectionHeading(text: String) {
-    Spacer(modifier = Modifier.height(25.dp))
+    Spacer(modifier = Modifier.height(20.dp))
     Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        color = LagoonColors.Ink
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = LagoonColors.Muted,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
     )
-    Spacer(modifier = Modifier.height(12.dp))
+}
+
+@Composable
+private fun SettingsGroupCard(
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = LagoonColors.ElevatedSurface,
+        shadowElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun SwitchSettingRow(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .semantics {
+                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            }
+            .clickable(role = Role.Switch, onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = LagoonColors.Ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = LagoonColors.Muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        LagoonSwitch(checked = checked)
+    }
 }
 
 @Composable
@@ -222,44 +356,49 @@ private fun SettingRow(
     icon: ImageVector,
     label: String,
     value: String? = null,
+    iconTint: Color = LagoonColors.Primary,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 62.dp)
+            .heightIn(min = 58.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(13.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = LagoonColors.Ink,
-            modifier = Modifier.size(23.dp)
+            tint = iconTint,
+            modifier = Modifier.size(22.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             color = LagoonColors.Ink,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
         if (!value.isNullOrEmpty()) {
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodySmall,
-                color = LagoonColors.Muted
+                color = LagoonColors.Muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End
             )
         }
         Icon(
             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
             contentDescription = null,
             tint = LagoonColors.Muted,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
-    HorizontalDivider(color = LagoonColors.Line, thickness = 1.dp)
 }
 
 @Composable
@@ -267,7 +406,7 @@ private fun LagoonSwitch(checked: Boolean) {
     Box(
         modifier = Modifier
             .width(44.dp)
-            .height(25.dp)
+            .height(26.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(if (checked) LagoonColors.Primary else LagoonColors.SwitchOff)
             .padding(3.dp),
@@ -275,8 +414,8 @@ private fun LagoonSwitch(checked: Boolean) {
     ) {
         Box(
             modifier = Modifier
-                .offset(x = if (checked) 19.dp else 0.dp)
-                .size(19.dp)
+                .offset(x = if (checked) 18.dp else 0.dp)
+                .size(20.dp)
                 .clip(CircleShape)
                 .background(Color.White)
         )
