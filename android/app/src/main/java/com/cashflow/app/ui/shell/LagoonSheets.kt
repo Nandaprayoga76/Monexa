@@ -1,5 +1,6 @@
 /**
- * Kumpulan bottom sheet live untuk mutasi transaksi, agenda, target, profil, pengingat, dan notifikasi.
+ * Kumpulan bottom sheet v2.0 untuk CRUD penuh transaksi, agenda berulang, target tabungan,
+ * setoran target, saldo/cadangan, pengingat, notifikasi, dan riwayat analisis agen.
  */
 package com.cashflow.app.ui.shell
 
@@ -8,6 +9,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -50,41 +52,75 @@ import com.cashflow.app.R
 import com.cashflow.app.core.config.AppConfig
 import com.cashflow.app.core.format.DateFormatter
 import com.cashflow.app.core.format.RupiahFormatter
+import com.cashflow.app.core.model.RepeatRuleExpander
 import com.cashflow.app.core.notifications.ReminderManager
 import com.cashflow.app.data.remote.dto.AgendaEventDto
 import com.cashflow.app.data.remote.dto.AgentRunDetailResponseDto
 import com.cashflow.app.data.remote.dto.MutateRequestDto
+import com.cashflow.app.data.remote.dto.SavingsGoalDto
 import com.cashflow.app.data.remote.dto.StateDto
+import com.cashflow.app.data.remote.dto.TransactionDto
+import com.cashflow.app.data.remote.dto.toDto
 import com.cashflow.app.ui.components.LagoonDetailRow
 import com.cashflow.app.ui.components.LagoonNoticeBanner
 import com.cashflow.app.ui.components.LagoonPrimaryButton
 import com.cashflow.app.ui.components.LagoonSecondaryButton
 import com.cashflow.app.ui.screens.agent.traceStepLabel
+import com.cashflow.app.ui.screens.calendar.AgendaRecurrenceEditor
 import com.cashflow.app.ui.screens.goals.LiveGoalItem
-import com.cashflow.app.ui.screens.goals.goalIcon
+import com.cashflow.app.ui.screens.goals.goalIconByKey
 import com.cashflow.app.ui.screens.notes.LiveTransactionRow
 import com.cashflow.app.ui.screens.notes.transactionIcon
 import com.cashflow.app.ui.theme.LagoonColors
-import androidx.compose.material3.Icon
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
-private val EXPENSE_CATEGORIES = listOf("makan", "transport", "belanja", "tagihan", "hiburan", "pendidikan", "kesehatan", "lainnya")
+private val EXPENSE_CATEGORIES = listOf(
+    "makan", "transport", "belanja", "tagihan",
+    "hiburan", "pendidikan", "kesehatan", "tabungan", "lainnya"
+)
+private val GOAL_ICON_OPTIONS = listOf(
+    "target" to "Target",
+    "plane" to "Liburan",
+    "laptop" to "Laptop",
+    "shield" to "Darurat",
+    "camera" to "Kamera",
+    "bag" to "Belanja"
+)
 private val REMINDER_HOUR_CHOICES = listOf(8, 12, 18, 20, 21)
+private val TX_TIME_RE = Regex("""^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$""")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransactionFormSheetContent(
     expectedVersion: Int,
+    todayIso: String,
     defaultDate: String,
     isMutating: Boolean,
     isOffline: Boolean,
+    existing: TransactionDto? = null,
     onSubmit: (MutateRequestDto, String) -> Unit
 ) {
-    var txType by remember { mutableStateOf("expense") }
-    var amountInput by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("makan") }
-    var noteInput by remember { mutableStateOf("") }
+    val today = remember(todayIso) {
+        runCatching { LocalDate.parse(todayIso) }.getOrElse { DateFormatter.todayJakarta() }
+    }
+    var txType by remember(existing?.id) { mutableStateOf(existing?.txType ?: "expense") }
+    var titleInput by remember(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    var amountInput by remember(existing?.id) { mutableStateOf(existing?.amountRp?.toString().orEmpty()) }
+    var category by remember(existing?.id) { mutableStateOf(existing?.category ?: "makan") }
+    var txDateInput by remember(existing?.id, defaultDate) {
+        mutableStateOf(existing?.txDate ?: defaultDate)
+    }
+    var txTimeInput by remember(existing?.id) {
+        mutableStateOf(
+            existing?.txTime?.take(5)?.takeIf { TX_TIME_RE.matches(it) }
+                ?: DateFormatter.formatNowWibTime().replace('.', ':')
+        )
+    }
+    var noteInput by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
     var errorText by remember { mutableStateOf<String?>(null) }
+
+    val isEdit = existing != null
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -97,6 +133,14 @@ fun TransactionFormSheetContent(
                 category = "pemasukan"
             }
         }
+        OutlinedTextField(
+            value = titleInput,
+            onValueChange = { titleInput = it; errorText = null },
+            label = { Text("Nama transaksi") },
+            placeholder = { Text("Contoh: Makan siang warteg") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
         OutlinedTextField(
             value = amountInput,
             onValueChange = {
@@ -120,36 +164,85 @@ fun TransactionFormSheetContent(
                 }
             }
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = txDateInput,
+                onValueChange = { txDateInput = it.trim(); errorText = null },
+                label = { Text("Tanggal (YYYY-MM-DD)") },
+                singleLine = true,
+                modifier = Modifier.weight(1.4f)
+            )
+            OutlinedTextField(
+                value = txTimeInput,
+                onValueChange = { txTimeInput = it.trim(); errorText = null },
+                label = { Text("Jam (HH:MM)") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
         OutlinedTextField(
             value = noteInput,
             onValueChange = { noteInput = it },
-            label = { Text("Catatan (opsional)") },
-            placeholder = { Text("Contoh: Makan siang") },
+            label = { Text("Catatan pribadi (tidak dikirim ke AI)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         errorText?.let { LagoonNoticeBanner(it, isDanger = true) }
         LagoonPrimaryButton(
-            text = if (isMutating) stringResource(R.string.state_loading) else "Simpan transaksi",
+            text = if (isMutating) {
+                stringResource(R.string.state_loading)
+            } else if (isEdit) {
+                "Simpan perubahan"
+            } else {
+                "Simpan transaksi"
+            },
+            enabled = !isMutating && !isOffline,
             onClick = {
                 if (isMutating || isOffline) return@LagoonPrimaryButton
                 val amt = amountInput.toLongOrNull()
-                if (amt == null || amt <= 0L) {
-                    errorText = "Masukkan nominal lebih dari Rp0."
-                    return@LagoonPrimaryButton
+                val parsedDate = runCatching { LocalDate.parse(txDateInput) }.getOrNull()
+                val cleanTime = txTimeInput.replace('.', ':')
+                when {
+                    amt == null || amt <= 0L -> errorText = "Masukkan nominal lebih dari Rp0."
+                    parsedDate == null -> errorText = "Gunakan format tanggal YYYY-MM-DD."
+                    parsedDate.isAfter(today) -> errorText =
+                        "Tanggal transaksi maksimal hari ini ($todayIso). Gunakan Kalender untuk jadwal masa depan."
+                    !TX_TIME_RE.matches(cleanTime) -> errorText = "Gunakan format jam WIB HH:MM (mis. 12:30)."
+                    else -> {
+                        val cleanedTitle = titleInput.trim()
+                            .ifBlank { category.replaceFirstChar { it.uppercase() } }
+                        val req = if (isEdit) {
+                            MutateRequestDto(
+                                operation = "update_transaction",
+                                expectedVersion = expectedVersion,
+                                transactionId = existing!!.id,
+                                txType = txType,
+                                title = cleanedTitle,
+                                amountRp = amt,
+                                category = category,
+                                txDate = txDateInput,
+                                txTime = cleanTime.take(5),
+                                note = noteInput.trim()
+                            )
+                        } else {
+                            MutateRequestDto(
+                                operation = "add_transaction",
+                                expectedVersion = expectedVersion,
+                                txType = txType,
+                                title = cleanedTitle,
+                                amountRp = amt,
+                                category = category,
+                                txDate = txDateInput,
+                                txTime = cleanTime.take(5),
+                                note = noteInput.trim()
+                            )
+                        }
+                        onSubmit(req, if (isEdit) "Transaksi diperbarui." else "Transaksi tercatat.")
+                    }
                 }
-                onSubmit(
-                    MutateRequestDto(
-                        operation = "add_transaction",
-                        expectedVersion = expectedVersion,
-                        txType = txType,
-                        amountRp = amt,
-                        category = category,
-                        txDate = defaultDate,
-                        note = noteInput.trim()
-                    ),
-                    "Transaksi tercatat."
-                )
             }
         )
     }
@@ -158,17 +251,23 @@ fun TransactionFormSheetContent(
 @Composable
 fun TransactionDetailSheetContent(
     row: LiveTransactionRow,
+    dto: TransactionDto?,
     expectedVersion: Int,
     isMutating: Boolean,
     isOffline: Boolean,
+    onEditClick: () -> Unit,
     onDelete: (MutateRequestDto, String) -> Unit
 ) {
     val tx = row.preview
     var confirmDelete by remember { mutableStateOf(false) }
+    val isGoalContribution = dto?.goalId != null
+    val timeLabel = dto?.txTime?.take(5)?.replace(':', '.') ?: tx.timeWib
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -186,7 +285,11 @@ fun TransactionDetailSheetContent(
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
-            Text(tx.title, style = MaterialTheme.typography.headlineSmall, color = LagoonColors.Ink)
+            Text(
+                dto?.title?.ifBlank { tx.title } ?: tx.title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = LagoonColors.Ink
+            )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 RupiahFormatter.format(tx.amountRp),
@@ -197,22 +300,34 @@ fun TransactionDetailSheetContent(
         Spacer(modifier = Modifier.height(8.dp))
         LagoonDetailRow("Jenis", if (tx.isIncome) "Pemasukan" else "Pengeluaran")
         LagoonDetailRow("Tanggal bisnis", DateFormatter.formatDisplay(DateFormatter.toApiDate(tx.date)))
-        LagoonDetailRow("Dicatat (WIB)", DateFormatter.formatWibDateTime(row.createdAtIso))
-        LagoonDetailRow("Kategori", tx.category.label)
-        LagoonDetailRow("Catatan", tx.note.ifBlank { "Tidak ada catatan" })
+        LagoonDetailRow("Jam transaksi", "$timeLabel WIB")
+        LagoonDetailRow("Kategori", dto?.category?.replaceFirstChar { it.uppercase() } ?: tx.category.label)
+        LagoonDetailRow("Catatan pribadi", tx.note.ifBlank { "Tidak ada catatan" })
         Spacer(modifier = Modifier.height(16.dp))
-        // Tidak ada tombol Edit transaksi karena tidak termasuk allowlist MutateOperation (ADR-06).
+        LagoonPrimaryButton(
+            text = "Edit transaksi",
+            enabled = !isMutating && !isOffline && dto != null,
+            onClick = onEditClick
+        )
+        Spacer(modifier = Modifier.height(10.dp))
         LagoonSecondaryButton(
-            text = stringResource(R.string.action_delete),
+            text = "Hapus transaksi",
             isDanger = true,
+            enabled = !isMutating && !isOffline,
             onClick = { if (!isMutating && !isOffline) confirmDelete = true }
         )
     }
 
     if (confirmDelete) {
+        val deleteBody = if (isGoalContribution) {
+            "Transaksi setoran \"${tx.title}\" (${RupiahFormatter.format(tx.amountRp)}) akan dihapus " +
+                "dan saldo terkumpul (saved_rp) pada target terkait akan ikut dikurangi otomatis."
+        } else {
+            "Transaksi \"${tx.title}\" (${RupiahFormatter.format(tx.amountRp)}) akan dihapus dari catatan."
+        }
         ConfirmDialog(
             title = "Hapus transaksi?",
-            body = "Transaksi \"${tx.title}\" (${RupiahFormatter.format(tx.amountRp)}) akan dihapus dari catatan.",
+            body = deleteBody,
             confirmLabel = stringResource(R.string.action_delete),
             onConfirm = {
                 confirmDelete = false
@@ -222,7 +337,11 @@ fun TransactionDetailSheetContent(
                         expectedVersion = expectedVersion,
                         transactionId = row.backendId
                     ),
-                    "Transaksi dihapus."
+                    if (isGoalContribution) {
+                        "Transaksi dihapus dan progres target disesuaikan."
+                    } else {
+                        "Transaksi dihapus."
+                    }
                 )
             },
             onDismiss = { confirmDelete = false }
@@ -238,36 +357,40 @@ fun AgendaFormSheetContent(
     defaultDate: String,
     isMutating: Boolean,
     isOffline: Boolean,
+    existing: AgendaEventDto? = null,
     onSubmit: (MutateRequestDto, String) -> Unit
 ) {
-    val isGoalOnly = defaultKind == "goal"
-    var kind by remember { mutableStateOf(defaultKind) }
-    var title by remember { mutableStateOf("") }
-    var amountInput by remember { mutableStateOf("") }
-    var dueDateInput by remember { mutableStateOf(defaultDate) }
-    var priority by remember { mutableIntStateOf(3) }
+    var kind by remember(existing?.id) { mutableStateOf(existing?.kind ?: defaultKind) }
+    var title by remember(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    var amountInput by remember(existing?.id) { mutableStateOf(existing?.amountRp?.toString().orEmpty()) }
+    var dueDateInput by remember(existing?.id, defaultDate) { mutableStateOf(existing?.dueDate ?: defaultDate) }
+    var priority by remember(existing?.id) { mutableIntStateOf(existing?.priority ?: 3) }
+    var repeatRule by remember(existing?.id) {
+        mutableStateOf(existing?.repeatRule?.toModel() ?: com.cashflow.app.core.model.RepeatRuleModel())
+    }
     var errorText by remember { mutableStateOf<String?>(null) }
 
+    val isEdit = existing != null
+    val parsedStartDate = runCatching { LocalDate.parse(dueDateInput) }.getOrElse { DateFormatter.todayJakarta() }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!isGoalOnly) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(
-                    "bill" to "Tagihan",
-                    "essential" to "Kebutuhan",
-                    "income_fixed" to "Pemasukan tetap",
-                    "income_uncertain" to "Honor tidak pasti"
-                ).forEach { (key, label) ->
-                    ChoiceChip(label, kind == key) { kind = key }
-                }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                "bill" to "Tagihan",
+                "essential" to "Kebutuhan",
+                "income_fixed" to "Pemasukan tetap",
+                "income_uncertain" to "Honor tidak pasti"
+            ).forEach { (key, label) ->
+                ChoiceChip(label, kind == key) { kind = key }
             }
         }
         OutlinedTextField(
             value = title,
             onValueChange = { title = it; errorText = null },
-            label = { Text(if (isGoalOnly) "Nama target" else "Judul agenda") },
+            label = { Text("Judul agenda") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -282,40 +405,76 @@ fun AgendaFormSheetContent(
         OutlinedTextField(
             value = dueDateInput,
             onValueChange = { dueDateInput = it.trim(); errorText = null },
-            label = { Text("Tanggal jatuh tempo (YYYY-MM-DD)") },
+            label = { Text("Tanggal mulai / jatuh tempo (YYYY-MM-DD)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Text("Prioritas (1 terendah – 5 tertinggi)", style = MaterialTheme.typography.labelMedium, color = LagoonColors.Muted)
+        Text(
+            "Prioritas (1 terendah – 5 tertinggi)",
+            style = MaterialTheme.typography.labelMedium,
+            color = LagoonColors.Muted
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (1..5).forEach { p ->
                 ChoiceChip(p.toString(), priority == p) { priority = p }
             }
         }
+
+        AgendaRecurrenceEditor(
+            startDate = parsedStartDate,
+            value = repeatRule,
+            onValueChange = { repeatRule = it }
+        )
+
         errorText?.let { LagoonNoticeBanner(it, isDanger = true) }
         LagoonPrimaryButton(
-            text = if (isMutating) stringResource(R.string.state_loading) else if (isGoalOnly) "Simpan target" else "Simpan agenda",
+            text = if (isMutating) {
+                stringResource(R.string.state_loading)
+            } else if (isEdit) {
+                "Simpan perubahan"
+            } else {
+                "Simpan agenda"
+            },
+            enabled = !isMutating && !isOffline,
             onClick = {
                 if (isMutating || isOffline) return@LagoonPrimaryButton
                 val amt = amountInput.toLongOrNull()
-                val validDate = runCatching { LocalDate.parse(dueDateInput) }.isSuccess
+                val validDate = runCatching { LocalDate.parse(dueDateInput) }.getOrNull()
+                val normalizedRule = RepeatRuleExpander.normalize(validDate ?: parsedStartDate, repeatRule)
+                val parsedUntil = normalizedRule.until?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                 when {
                     title.isBlank() -> errorText = "Judul wajib diisi."
                     amt == null || amt <= 0L -> errorText = "Masukkan nominal lebih dari Rp0."
-                    !validDate -> errorText = "Gunakan format tanggal YYYY-MM-DD."
-                    else -> onSubmit(
-                        MutateRequestDto(
-                            operation = "add_agenda_event",
-                            expectedVersion = expectedVersion,
-                            kind = kind,
-                            title = title.trim(),
-                            amountRp = amt,
-                            dueDate = dueDateInput,
-                            priority = priority,
-                            recurrence = "none"
-                        ),
-                        if (isGoalOnly) "Target baru ditambahkan." else "Agenda baru ditambahkan."
-                    )
+                    validDate == null -> errorText = "Gunakan format tanggal YYYY-MM-DD."
+                    normalizedRule.endType == "until" && (parsedUntil == null || parsedUntil.isBefore(validDate)) ->
+                        errorText = "Tanggal berakhir pengulangan harus sama atau setelah tanggal mulai."
+                    else -> {
+                        val req = if (isEdit) {
+                            MutateRequestDto(
+                                operation = "update_agenda_event",
+                                expectedVersion = expectedVersion,
+                                agendaEventId = existing!!.id,
+                                kind = kind,
+                                title = title.trim(),
+                                amountRp = amt,
+                                dueDate = dueDateInput,
+                                priority = priority,
+                                repeatRule = normalizedRule.toDto()
+                            )
+                        } else {
+                            MutateRequestDto(
+                                operation = "add_agenda_event",
+                                expectedVersion = expectedVersion,
+                                kind = kind,
+                                title = title.trim(),
+                                amountRp = amt,
+                                dueDate = dueDateInput,
+                                priority = priority,
+                                repeatRule = normalizedRule.toDto()
+                            )
+                        }
+                        onSubmit(req, if (isEdit) "Agenda diperbarui." else "Agenda baru ditambahkan.")
+                    }
                 }
             }
         )
@@ -325,42 +484,57 @@ fun AgendaFormSheetContent(
 @Composable
 fun AgendaDetailSheetContent(
     event: AgendaEventDto,
+    occurrenceDate: String,
     expectedVersion: Int,
     todayIso: String,
     isMutating: Boolean,
     isOffline: Boolean,
+    onEditClick: () -> Unit,
     onRealize: (MutateRequestDto, String) -> Unit,
     onDelete: (MutateRequestDto, String) -> Unit
 ) {
     var confirmRealize by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val isRealized = event.realizedTxId != null
+    val isRealized = event.realizedDates.contains(occurrenceDate)
+    val isIncome = event.kind == "income_fixed" || event.kind == "income_uncertain"
+    val startDate = runCatching { LocalDate.parse(event.dueDate) }.getOrElse { DateFormatter.todayJakarta() }
+    val repeatLabel = RepeatRuleExpander.formatRepeatLabel(startDate, event.repeatRule.toModel())
+    val realizeButtonLabel = if (isIncome) "Terima & Catat" else "Tandai Lunas & Catat"
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         LagoonDetailRow("Judul", event.title)
         LagoonDetailRow("Nominal", RupiahFormatter.format(event.amountRp))
-        LagoonDetailRow("Jatuh tempo", DateFormatter.formatDisplay(event.dueDate))
+        LagoonDetailRow("Tanggal siklus", DateFormatter.formatDisplay(occurrenceDate))
+        LagoonDetailRow("Pengulangan", repeatLabel)
         LagoonDetailRow("Prioritas", "${event.priority} / 5")
         LagoonDetailRow("Status", if (isRealized) "Sudah direalisasikan" else "Menunggu")
         Spacer(modifier = Modifier.height(8.dp))
         if (!isRealized) {
             LagoonPrimaryButton(
-                text = stringResource(R.string.action_realize),
+                text = realizeButtonLabel,
+                enabled = !isMutating && !isOffline,
                 onClick = { if (!isMutating && !isOffline) confirmRealize = true }
             )
         }
         LagoonSecondaryButton(
+            text = "Edit agenda",
+            enabled = !isMutating && !isOffline,
+            onClick = onEditClick
+        )
+        LagoonSecondaryButton(
             text = stringResource(R.string.action_delete),
             isDanger = true,
+            enabled = !isMutating && !isOffline,
             onClick = { if (!isMutating && !isOffline) confirmDelete = true }
         )
     }
 
     if (confirmRealize) {
         ConfirmDialog(
-            title = "Realisasikan agenda?",
-            body = "\"${event.title}\" (${RupiahFormatter.format(event.amountRp)}) akan dicatat sebagai transaksi nyata hari ini.",
-            confirmLabel = stringResource(R.string.action_realize),
+            title = "Realisasikan siklus agenda?",
+            body = "\"${event.title}\" siklus ${DateFormatter.formatDisplay(occurrenceDate)} " +
+                "(${RupiahFormatter.format(event.amountRp)}) akan dicatat sebagai transaksi nyata hari ini.",
+            confirmLabel = realizeButtonLabel,
             onConfirm = {
                 confirmRealize = false
                 onRealize(
@@ -368,6 +542,7 @@ fun AgendaDetailSheetContent(
                         operation = "realize_agenda_event",
                         expectedVersion = expectedVersion,
                         agendaEventId = event.id,
+                        occurrenceDate = occurrenceDate,
                         txDate = todayIso
                     ),
                     "Agenda direalisasikan ke catatan."
@@ -379,7 +554,7 @@ fun AgendaDetailSheetContent(
     if (confirmDelete) {
         ConfirmDialog(
             title = "Hapus agenda?",
-            body = "Agenda \"${event.title}\" akan dihapus.",
+            body = "Agenda \"${event.title}\" beserta seluruh jadwal berulangnya akan dihapus.",
             confirmLabel = stringResource(R.string.action_delete),
             onConfirm = {
                 confirmDelete = false
@@ -397,23 +572,242 @@ fun AgendaDetailSheetContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun GoalDetailSheetContent(
+fun GoalFormSheetContent(
+    expectedVersion: Int,
+    defaultDate: String,
+    isMutating: Boolean,
+    isOffline: Boolean,
+    existing: SavingsGoalDto? = null,
+    onSubmit: (MutateRequestDto, String) -> Unit
+) {
+    var title by remember(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    var iconKey by remember(existing?.id) { mutableStateOf(existing?.icon ?: "target") }
+    var targetInput by remember(existing?.id) { mutableStateOf(existing?.targetRp?.toString().orEmpty()) }
+    var savedInput by remember(existing?.id) { mutableStateOf((existing?.savedRp ?: 0L).toString()) }
+    var dueDateInput by remember(existing?.id, defaultDate) { mutableStateOf(existing?.dueDate ?: defaultDate) }
+    var priority by remember(existing?.id) { mutableIntStateOf(existing?.priority ?: 3) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val isEdit = existing != null
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it; errorText = null },
+            label = { Text("Nama target") },
+            placeholder = { Text("Contoh: Dana darurat") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text("Ikon target", style = MaterialTheme.typography.labelMedium, color = LagoonColors.Muted)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            GOAL_ICON_OPTIONS.forEach { (key, label) ->
+                val selected = iconKey == key
+                FilterChip(
+                    selected = selected,
+                    onClick = { iconKey = key },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = goalIconByKey(key),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = LagoonColors.Primary,
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White,
+                        containerColor = LagoonColors.ChipSurface,
+                        labelColor = LagoonColors.Ink,
+                        iconColor = LagoonColors.Ink
+                    )
+                )
+            }
+        }
+        OutlinedTextField(
+            value = targetInput,
+            onValueChange = { targetInput = it.filter(Char::isDigit); errorText = null },
+            label = { Text("Target tabungan (Rp)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = savedInput,
+            onValueChange = { savedInput = it.filter(Char::isDigit); errorText = null },
+            label = { Text("Sudah terkumpul (Rp)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = dueDateInput,
+            onValueChange = { dueDateInput = it.trim(); errorText = null },
+            label = { Text("Tenggat (YYYY-MM-DD)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            "Prioritas (1 terendah – 5 tertinggi)",
+            style = MaterialTheme.typography.labelMedium,
+            color = LagoonColors.Muted
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (1..5).forEach { p ->
+                ChoiceChip(p.toString(), priority == p) { priority = p }
+            }
+        }
+        errorText?.let { LagoonNoticeBanner(it, isDanger = true) }
+        LagoonPrimaryButton(
+            text = if (isMutating) {
+                stringResource(R.string.state_loading)
+            } else if (isEdit) {
+                "Simpan perubahan"
+            } else {
+                "Simpan target"
+            },
+            enabled = !isMutating && !isOffline,
+            onClick = {
+                if (isMutating || isOffline) return@LagoonPrimaryButton
+                val targetRp = targetInput.toLongOrNull()
+                val savedRp = savedInput.toLongOrNull() ?: 0L
+                val validDate = runCatching { LocalDate.parse(dueDateInput) }.isSuccess
+                when {
+                    title.isBlank() -> errorText = "Nama target wajib diisi."
+                    targetRp == null || targetRp <= 0L -> errorText = "Masukkan target lebih dari Rp0."
+                    savedRp < 0L || savedRp > targetRp -> errorText = "Nominal terkumpul tidak boleh melebihi target."
+                    !validDate -> errorText = "Gunakan format tanggal YYYY-MM-DD."
+                    else -> {
+                        val req = if (isEdit) {
+                            MutateRequestDto(
+                                operation = "update_goal",
+                                expectedVersion = expectedVersion,
+                                goalId = existing!!.id,
+                                title = title.trim(),
+                                icon = iconKey,
+                                targetRp = targetRp,
+                                savedRp = savedRp,
+                                dueDate = dueDateInput,
+                                priority = priority
+                            )
+                        } else {
+                            MutateRequestDto(
+                                operation = "add_goal",
+                                expectedVersion = expectedVersion,
+                                title = title.trim(),
+                                icon = iconKey,
+                                targetRp = targetRp,
+                                savedRp = savedRp,
+                                dueDate = dueDateInput,
+                                priority = priority
+                            )
+                        }
+                        onSubmit(req, if (isEdit) "Target diperbarui." else "Target baru ditambahkan.")
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun GoalContributeSheetContent(
     item: LiveGoalItem,
     expectedVersion: Int,
     todayIso: String,
     isMutating: Boolean,
     isOffline: Boolean,
-    onRealize: (MutateRequestDto, String) -> Unit,
+    onSubmit: (MutateRequestDto, String) -> Unit
+) {
+    val goal = item.preview
+    val remainingRp = (goal.targetRp - goal.savedRp).coerceAtLeast(0L)
+    var amountInput by remember { mutableStateOf("") }
+    var noteInput by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LagoonDetailRow("Target", goal.title)
+        LagoonDetailRow("Masih kurang", RupiahFormatter.format(remainingRp))
+        LagoonNoticeBanner(stringResource(R.string.goals_contribute_notice))
+        OutlinedTextField(
+            value = amountInput,
+            onValueChange = { amountInput = it.filter(Char::isDigit); errorText = null },
+            label = { Text("Nominal setoran (Rp)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = noteInput,
+            onValueChange = { noteInput = it },
+            label = { Text("Catatan (opsional)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        errorText?.let { LagoonNoticeBanner(it, isDanger = true) }
+        LagoonPrimaryButton(
+            text = if (isMutating) stringResource(R.string.state_loading) else "Simpan setoran",
+            enabled = !isMutating && !isOffline && remainingRp > 0L,
+            onClick = {
+                if (isMutating || isOffline) return@LagoonPrimaryButton
+                val amt = amountInput.toLongOrNull()
+                when {
+                    amt == null || amt <= 0L -> errorText = "Masukkan nominal lebih dari Rp0."
+                    amt > remainingRp -> errorText =
+                        "Setoran melebihi sisa target (${RupiahFormatter.format(remainingRp)})."
+                    else -> onSubmit(
+                        MutateRequestDto(
+                            operation = "contribute_goal",
+                            expectedVersion = expectedVersion,
+                            goalId = item.backendId,
+                            amountRp = amt,
+                            txDate = todayIso,
+                            note = noteInput.trim()
+                        ),
+                        "Setoran ${RupiahFormatter.format(amt)} dicatat ke ${goal.title}."
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun GoalDetailSheetContent(
+    item: LiveGoalItem,
+    todayIso: String,
+    expectedVersion: Int,
+    isMutating: Boolean,
+    isOffline: Boolean,
+    onCheckRealismClick: () -> Unit,
+    onContributeClick: () -> Unit,
+    onEditClick: () -> Unit,
     onDelete: (MutateRequestDto, String) -> Unit
 ) {
     val goal = item.preview
-    var confirmRealize by remember { mutableStateOf(false) }
+    val remainingRp = (goal.targetRp - goal.savedRp).coerceAtLeast(0L)
+    val today = remember(todayIso) {
+        runCatching { LocalDate.parse(todayIso) }.getOrElse { DateFormatter.todayJakarta() }
+    }
+    val daysLeft = ChronoUnit.DAYS.between(today, goal.dueDate).coerceAtLeast(0L)
+    val dailyEstimateRp = when {
+        remainingRp <= 0L -> 0L
+        daysLeft > 0L -> (remainingRp + daysLeft - 1L) / daysLeft
+        else -> remainingRp
+    }
     var confirmDelete by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -423,68 +817,84 @@ fun GoalDetailSheetContent(
                     .background(LagoonColors.NoticeSurface),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(goalIcon(goal.iconKind), contentDescription = null, tint = LagoonColors.NavActiveIcon, modifier = Modifier.size(32.dp))
+                Icon(
+                    imageVector = goalIconByKey(item.iconKey),
+                    contentDescription = null,
+                    tint = LagoonColors.NavActiveIcon,
+                    modifier = Modifier.size(32.dp)
+                )
             }
             Spacer(modifier = Modifier.height(12.dp))
             Text(goal.title, style = MaterialTheme.typography.headlineSmall, color = LagoonColors.Ink)
-            if (item.isRealized) {
+            if (item.isRealized || remainingRp == 0L) {
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(stringResource(R.string.goals_achieved), style = MaterialTheme.typography.labelLarge, color = LagoonColors.Primary)
+                Text(
+                    stringResource(R.string.goals_achieved),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LagoonColors.Primary
+                )
+            } else if (item.isDeferred && item.deferredUntil != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Ditunda hingga ${DateFormatter.formatDisplay(item.deferredUntil)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LagoonColors.DangerText
+                )
             }
             Text("${goal.progressPercent}%", style = MaterialTheme.typography.displaySmall, color = LagoonColors.Ink)
         }
         LagoonDetailRow("Terkumpul", RupiahFormatter.format(goal.savedRp))
         LagoonDetailRow("Target tabungan", RupiahFormatter.format(goal.targetRp))
-        LagoonDetailRow("Masih kurang", RupiahFormatter.format((goal.targetRp - goal.savedRp).coerceAtLeast(0L)))
-        LagoonDetailRow("Prioritas", "${item.priority} / 5")
+        LagoonDetailRow("Masih kurang", RupiahFormatter.format(remainingRp))
         LagoonDetailRow("Tenggat", DateFormatter.formatDisplay(DateFormatter.toApiDate(goal.dueDate)))
-        Spacer(modifier = Modifier.height(16.dp))
-        if (!item.isRealized) {
-            LagoonPrimaryButton(
-                text = stringResource(R.string.goals_mark_achieved),
-                onClick = { if (!isMutating && !isOffline) confirmRealize = true }
+        LagoonDetailRow("Prioritas", "${item.priority} / 5")
+        if (remainingRp > 0L) {
+            LagoonDetailRow(
+                "Estimasi nabung/hari",
+                "${RupiahFormatter.format(dailyEstimateRp)} ($daysLeft hari tersisa)"
             )
-            Spacer(modifier = Modifier.height(10.dp))
         }
+        Spacer(modifier = Modifier.height(16.dp))
+        LagoonPrimaryButton(
+            text = "Cek realisme dengan Agen",
+            enabled = !isOffline,
+            onClick = onCheckRealismClick
+        )
+        if (remainingRp > 0L) {
+            Spacer(modifier = Modifier.height(10.dp))
+            LagoonSecondaryButton(
+                text = "Tambah tabungan",
+                enabled = !isMutating && !isOffline,
+                onClick = onContributeClick
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        LagoonSecondaryButton(
+            text = "Edit target",
+            enabled = !isMutating && !isOffline,
+            onClick = onEditClick
+        )
+        Spacer(modifier = Modifier.height(10.dp))
         LagoonSecondaryButton(
             text = stringResource(R.string.action_delete),
             isDanger = true,
+            enabled = !isMutating && !isOffline,
             onClick = { if (!isMutating && !isOffline) confirmDelete = true }
         )
     }
 
-    if (confirmRealize) {
-        ConfirmDialog(
-            title = "Tandai target tercapai?",
-            body = "Target \"${goal.title}\" (${RupiahFormatter.format(goal.targetRp)}) akan direalisasikan sebagai transaksi.",
-            confirmLabel = stringResource(R.string.goals_mark_achieved),
-            onConfirm = {
-                confirmRealize = false
-                onRealize(
-                    MutateRequestDto(
-                        operation = "realize_agenda_event",
-                        expectedVersion = expectedVersion,
-                        agendaEventId = item.backendId,
-                        txDate = todayIso
-                    ),
-                    "Target direalisasikan."
-                )
-            },
-            onDismiss = { confirmRealize = false }
-        )
-    }
     if (confirmDelete) {
         ConfirmDialog(
             title = "Hapus target?",
-            body = "Target \"${goal.title}\" akan dihapus.",
+            body = "Target \"${goal.title}\" akan dihapus dari daftar target tabunganmu.",
             confirmLabel = stringResource(R.string.action_delete),
             onConfirm = {
                 confirmDelete = false
                 onDelete(
                     MutateRequestDto(
-                        operation = "delete_agenda_event",
+                        operation = "delete_goal",
                         expectedVersion = expectedVersion,
-                        agendaEventId = item.backendId
+                        goalId = item.backendId
                     ),
                     "Target dihapus."
                 )
@@ -505,17 +915,26 @@ fun CashSettingsSheetContent(
         LagoonNoticeBanner(stringResource(R.string.state_loading))
         return
     }
-    var openingInput by remember(liveState.version) { mutableStateOf(liveState.openingRp.toString()) }
-    var reserveInput by remember(liveState.version) { mutableStateOf(liveState.reserveRp.toString()) }
+    var actualBalanceInput by remember(liveState.version) {
+        mutableStateOf(liveState.actualBalanceRp.toString())
+    }
+    var reserveInput by remember(liveState.version) {
+        mutableStateOf(liveState.reserveRp.toString())
+    }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LagoonDetailRow("Saldo aktual", RupiahFormatter.format(liveState.actualBalanceRp))
+        LagoonDetailRow("Saldo aktual saat ini", RupiahFormatter.format(liveState.actualBalanceRp))
+        LagoonDetailRow("Aman dibelanjakan", RupiahFormatter.format(liveState.safeToSpendRp))
         LagoonDetailRow("Versi rencana", "v${liveState.version}")
         OutlinedTextField(
-            value = openingInput,
-            onValueChange = { openingInput = it.filter(Char::isDigit); errorText = null },
-            label = { Text("Saldo awal (Rp)") },
+            value = actualBalanceInput,
+            onValueChange = { raw ->
+                val filtered = raw.filterIndexed { idx, ch -> ch.isDigit() || (idx == 0 && ch == '-') }
+                actualBalanceInput = filtered
+                errorText = null
+            },
+            label = { Text("Saldo aktual baru (Rp)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -531,11 +950,12 @@ fun CashSettingsSheetContent(
         errorText?.let { LagoonNoticeBanner(it, isDanger = true) }
         LagoonPrimaryButton(
             text = if (isMutating) stringResource(R.string.state_loading) else "Simpan perubahan",
+            enabled = !isMutating && !isOffline,
             onClick = {
                 if (isMutating || isOffline) return@LagoonPrimaryButton
-                val opening = openingInput.toLongOrNull()
+                val targetBalance = actualBalanceInput.toLongOrNull()
                 val reserve = reserveInput.toLongOrNull()
-                if (opening == null || reserve == null || reserve < 0L) {
+                if (targetBalance == null || reserve == null || reserve < 0L) {
                     errorText = "Masukkan nilai angka valid (cadangan minimal Rp0)."
                     return@LagoonPrimaryButton
                 }
@@ -543,10 +963,10 @@ fun CashSettingsSheetContent(
                     MutateRequestDto(
                         operation = "update_profile",
                         expectedVersion = liveState.version,
-                        openingRp = opening,
+                        targetActualBalanceRp = targetBalance,
                         reserveRp = reserve
                     ),
-                    "Profil saldo dan cadangan diperbarui."
+                    "Saldo aktual dan cadangan diperbarui."
                 )
             }
         )
@@ -719,13 +1139,24 @@ fun RunHistoryDetailSheetContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CircularProgressIndicator(color = LagoonColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.state_loading), style = MaterialTheme.typography.bodyMedium, color = LagoonColors.Muted)
+                    CircularProgressIndicator(
+                        color = LagoonColors.Primary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        stringResource(R.string.state_loading),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LagoonColors.Muted
+                    )
                 }
             }
             errorMessage != null -> LagoonNoticeBanner(errorMessage, isDanger = true)
             detail != null -> {
-                LagoonDetailRow("Mode", if (detail.mode == "local_fallback") "Simulasi lokal" else AppConfig.CLOUD_AI_LABEL)
+                LagoonDetailRow(
+                    "Mode",
+                    if (detail.mode == "local_fallback") "Simulasi lokal" else AppConfig.CLOUD_AI_LABEL
+                )
                 LagoonDetailRow("Status", detail.status)
                 LagoonDetailRow("Latensi", "${detail.latencyMs} ms")
                 LagoonDetailRow("Waktu", DateFormatter.formatWibDateTime(detail.createdAt))
