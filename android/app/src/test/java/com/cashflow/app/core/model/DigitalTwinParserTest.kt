@@ -10,6 +10,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
@@ -85,6 +86,73 @@ class DigitalTwinParserTest {
         assertEquals("cap", parsed[0].actionType)
         assertEquals(50_000L, parsed[0].purchaseAmountRp)
         assertEquals(100_000L, parsed[0].conservativeMinBalanceRp)
+    }
+
+    @Test
+    fun parseProposalOptions_supportsWaitOptionWithZeroAmount() {
+        val raw = """
+            {
+              "option_id": "opt_wait_001",
+              "action_type": "wait",
+              "purchase_amount_rp": 0,
+              "purchase_date": "2026-12-30",
+              "deferred_goal_ids": ["goal-1"],
+              "conservative_min_balance_rp": 150000,
+              "scheduled_min_balance_rp": 150000,
+              "delayed_min_balance_rp": 150000,
+              "conditions": ["Tunggu sampai honor masuk."],
+              "summary": "Tunda pembelian hari ini"
+            }
+        """.trimIndent()
+
+        val parsed = parseProposalOptions(listOf(json.parseToJsonElement(raw).jsonObject))
+        assertEquals(1, parsed.size)
+        assertEquals("wait", parsed[0].actionType)
+        assertEquals(0L, parsed[0].purchaseAmountRp)
+        assertEquals(listOf("goal-1"), parsed[0].deferredGoalIds)
+    }
+
+    @Test
+    fun parseMutationDraftPayload_parsesBatchOperationsAndRejectsInvalid() {
+        val raw = """
+            {
+              "signature": "hmac_sig_v2",
+              "rationale_summary": "Catat makan siang dan tandai sewa lunas.",
+              "operations": [
+                {
+                  "operation": "add_transaction",
+                  "preview_label": "Makan siang Rp35.000",
+                  "balance_delta_rp": -35000,
+                  "duplicate_warning": true,
+                  "params": {"title": "Makan siang", "amount_rp": 35000}
+                },
+                {
+                  "operation": "realize_agenda_event",
+                  "preview_label": "Sewa kamar Rp350.000",
+                  "balance_delta_rp": -350000,
+                  "duplicate_warning": false,
+                  "params": {"agenda_event_id": "ag-1", "occurrence_date": "2026-12-31"}
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val draft = parseMutationDraftPayload(json.parseToJsonElement(raw).jsonObject)
+        assertNotNull(draft)
+        assertEquals("hmac_sig_v2", draft!!.signature)
+        assertEquals("Catat makan siang dan tandai sewa lunas.", draft.rationaleSummary)
+        assertEquals(2, draft.operations.size)
+        assertEquals("add_transaction", draft.operations[0].operation)
+        assertEquals(-35_000L, draft.operations[0].balanceDeltaRp)
+        assertTrue(draft.operations[0].duplicateWarning)
+        assertFalse(draft.operations[1].duplicateWarning)
+        assertEquals(-350_000L, draft.operations[1].balanceDeltaRp)
+
+        assertNull(parseMutationDraftPayload(null))
+        val missingSig = """{"operations":[{"operation":"add_transaction"}]}"""
+        assertNull(parseMutationDraftPayload(json.parseToJsonElement(missingSig).jsonObject))
+        val emptyOps = """{"signature":"sig","operations":[]}"""
+        assertNull(parseMutationDraftPayload(json.parseToJsonElement(emptyOps).jsonObject))
     }
 
     @Test

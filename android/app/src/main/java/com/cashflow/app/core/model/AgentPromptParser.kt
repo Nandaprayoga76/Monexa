@@ -8,6 +8,11 @@ import java.time.LocalDate
 private val ALLOWED_HORIZONS = setOf(14, 30, 60, 90)
 private val PURCHASE_KEYWORD_RE =
     Regex("""\b(beli|belanja|checkout|cicil|bayar|buy|spend|purchase|ambil)\b""", RegexOption.IGNORE_CASE)
+// Pisahkan intent pencatatan buku kas, realisasi agenda, edit/hapus, dan evaluasi target/risiko agar tidak dianggap pembelian hipotetis ambigu.
+private val LEDGER_AGENDA_GOAL_INTENT_RE = Regex(
+    """\b(catat|tulis|rekam|simpan|hapus|delete|edit|ubah|ganti|update|perbarui|tandai|lunas|terbayar|terima|realisasi|transaksi|catatan|ledger|pemasukan|pengeluaran|tagihan|agenda|jadwal|rutin|target|goal|tabungan|setor|realistis|feasible|tercapai|risiko|defisit|minus|tekor|proyeksi|analisis|ringkasan|rekap|laporan|cek|lihat|tampilkan|berapa|sudah\s+(?:bayar|beli|transfer|setor|lunas|terima)|udah\s+(?:bayar|beli|transfer|setor|lunas|terima)|telah\s+(?:bayar|beli|transfer|setor|lunas|terima))\b""",
+    RegexOption.IGNORE_CASE
+)
 private val AMOUNT_RP_RE =
     Regex("""(?:rp\.?\s*)?(\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?)\s*(juta|jt|ribu|rb|k)?\b""", RegexOption.IGNORE_CASE)
 private val ISO_DATE_RE = Regex("""\b(\d{4}-\d{2}-\d{2})\b""")
@@ -17,7 +22,8 @@ data class ParsedPromptIntent(
     val amountRp: Long?,
     val purchaseDate: LocalDate,
     val horizonDays: Int,
-    val isAmbiguousPurchase: Boolean
+    val isAmbiguousPurchase: Boolean,
+    val isLedgerOrAgendaOrGoalIntent: Boolean = false
 )
 
 object AgentPromptParser {
@@ -30,18 +36,27 @@ object AgentPromptParser {
         val parsedAmount = extractAmountRp(cleaned)
         val parsedDate = extractDate(cleaned, today)
         val parsedHorizon = extractHorizon(cleaned, defaultHorizon)
-        val ambiguous = parsedAmount == null && PURCHASE_KEYWORD_RE.containsMatchIn(cleaned)
+        val ledgerOrAgendaOrGoal = isLedgerOrAgendaOrGoalPrompt(cleaned)
+        val ambiguous = parsedAmount == null &&
+            !ledgerOrAgendaOrGoal &&
+            PURCHASE_KEYWORD_RE.containsMatchIn(cleaned)
         return ParsedPromptIntent(
             amountRp = parsedAmount,
             purchaseDate = parsedDate,
             horizonDays = parsedHorizon,
-            isAmbiguousPurchase = ambiguous
+            isAmbiguousPurchase = ambiguous,
+            isLedgerOrAgendaOrGoalIntent = ledgerOrAgendaOrGoal
         )
     }
 
+    fun isLedgerOrAgendaOrGoalPrompt(text: String): Boolean =
+        LEDGER_AGENDA_GOAL_INTENT_RE.containsMatchIn(text.trim())
+
     fun isAmbiguousPurchasePrompt(text: String): Boolean {
         val cleaned = text.trim()
-        return extractAmountRp(cleaned) == null && PURCHASE_KEYWORD_RE.containsMatchIn(cleaned)
+        if (extractAmountRp(cleaned) != null) return false
+        if (isLedgerOrAgendaOrGoalPrompt(cleaned)) return false
+        return PURCHASE_KEYWORD_RE.containsMatchIn(cleaned)
     }
 
     fun extractAmountRp(text: String): Long? {

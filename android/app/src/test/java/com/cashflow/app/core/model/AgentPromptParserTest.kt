@@ -64,4 +64,39 @@ class AgentPromptParserTest {
         assertEquals(1_250_000L, AgentPromptParser.extractAmountRp("Rp1.250.000"))
         assertNull(AgentPromptParser.extractAmountRp("Rp99999999999999999999999"))
     }
+
+    @Test
+    fun parsePrompt_doesNotFlagLedgerAgendaGoalOrDeficitIntentsAsAmbiguous() {
+        val nonAmbiguous = listOf(
+            "Catat makan siang Rp35.000",
+            "Tandai sewa lunas",
+            "Target kamera realistis nggak?",
+            "Sudah bayar UKT 500rb",
+            "Sudah bayar sewa",
+            "Cek risiko defisit",
+            "Hapus transaksi kopi"
+        )
+        for (prompt in nonAmbiguous) {
+            val parsed = AgentPromptParser.parsePrompt(prompt, today)
+            assertFalse("Should not be ambiguous: $prompt", parsed.isAmbiguousPurchase)
+            assertTrue("Should detect ledger/agenda/goal intent: $prompt", parsed.isLedgerOrAgendaOrGoalIntent)
+            assertFalse("Helper should agree: $prompt", AgentPromptParser.isAmbiguousPurchasePrompt(prompt))
+        }
+    }
+
+    @Test
+    fun parsePrompt_keepsHypotheticalPurchasesWithoutAmountAmbiguous() {
+        val ambiguousPrompts = listOf(
+            "Bisa beli barang hari ini?",
+            "Mau checkout sepatu",
+            "Pengen belanja besok"
+        )
+        for (prompt in ambiguousPrompts) {
+            val parsed = AgentPromptParser.parsePrompt(prompt, today)
+            assertNull(parsed.amountRp)
+            assertTrue("Should be ambiguous: $prompt", parsed.isAmbiguousPurchase)
+            assertFalse("Should not be ledger/agenda/goal intent: $prompt", parsed.isLedgerOrAgendaOrGoalIntent)
+            assertTrue("Helper should agree: $prompt", AgentPromptParser.isAmbiguousPurchasePrompt(prompt))
+        }
+    }
 }

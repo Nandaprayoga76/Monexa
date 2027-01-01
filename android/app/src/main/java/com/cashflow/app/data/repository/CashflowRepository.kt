@@ -7,6 +7,7 @@ import com.cashflow.app.data.remote.ApiService
 import com.cashflow.app.data.remote.dto.AgentRunCreateRequestDto
 import com.cashflow.app.data.remote.dto.AgentRunDetailResponseDto
 import com.cashflow.app.data.remote.dto.AgentRunStartResponseDto
+import com.cashflow.app.data.remote.dto.AgentThreadDto
 import com.cashflow.app.data.remote.dto.DecisionRequestDto
 import com.cashflow.app.data.remote.dto.DecisionResponseDto
 import com.cashflow.app.data.remote.dto.MutateRequestDto
@@ -47,4 +48,10 @@ class CashflowRepository(
 
     suspend fun getAgentRun(runId: String): Result<AgentRunDetailResponseDto> =
         runCatching { apiService.getAgentRun(runId = runId) }
+
+    suspend fun getActiveThread(): Result<AgentThreadDto> =
+        runCatching { apiService.getActiveThread() }
+
+    suspend fun createNewThread(): Result<AgentThreadDto> =
+        runCatching { apiService.createThread() }
 }
