@@ -57,7 +57,8 @@ class AppSessionViewModel(
                         isDemo = isDemo,
                         state = dto,
                         isOffline = false,
-                        lastSyncedWib = DateFormatter.formatNowWibTime()
+                        lastSyncedWib = DateFormatter.formatNowWibTime(),
+                        displayName = dto.user?.displayName.orEmpty()
                     )
                 }
                 .onFailure { error ->
@@ -86,7 +87,8 @@ class AppSessionViewModel(
             isDemo = user.isDemo,
             state = initialState,
             isLoadingState = initialState == null,
-            lastSyncedWib = initialState?.let { DateFormatter.formatNowWibTime() }
+            lastSyncedWib = initialState?.let { DateFormatter.formatNowWibTime() },
+            displayName = initialState?.user?.displayName?.ifBlank { user.displayName } ?: user.displayName
         )
         if (initialState == null) {
             refreshState()
@@ -107,14 +109,17 @@ class AppSessionViewModel(
             cashflowRepository.fetchState(horizonDays = targetHorizon)
                 .onSuccess { dto ->
                     _stage.update {
-                        (it as? SessionStage.Authenticated)?.copy(
-                            state = dto,
-                            horizonDays = targetHorizon,
-                            isLoadingState = false,
-                            isOffline = false,
-                            lastSyncedWib = DateFormatter.formatNowWibTime(),
-                            stateError = null
-                        ) ?: it
+                        (it as? SessionStage.Authenticated)?.let { currentState ->
+                            currentState.copy(
+                                state = dto,
+                                horizonDays = targetHorizon,
+                                isLoadingState = false,
+                                isOffline = false,
+                                lastSyncedWib = DateFormatter.formatNowWibTime(),
+                                stateError = null,
+                                displayName = dto.user?.displayName ?: currentState.displayName
+                            )
+                        } ?: it
                     }
                 }
                 .onFailure { error ->
@@ -224,15 +229,18 @@ class AppSessionViewModel(
             cashflowRepository.resetDemoF01()
                 .onSuccess { dto ->
                     _stage.update {
-                        (it as? SessionStage.Authenticated)?.copy(
-                            state = dto,
-                            horizonDays = 14,
-                            isLoadingState = false,
-                            isOffline = false,
-                            lastSyncedWib = DateFormatter.formatNowWibTime(),
-                            stateError = null,
-                            statusBanner = RESET_F01_SUCCESS_MESSAGE
-                        ) ?: it
+                        (it as? SessionStage.Authenticated)?.let { currentState ->
+                            currentState.copy(
+                                state = dto,
+                                horizonDays = 14,
+                                isLoadingState = false,
+                                isOffline = false,
+                                lastSyncedWib = DateFormatter.formatNowWibTime(),
+                                stateError = null,
+                                statusBanner = RESET_F01_SUCCESS_MESSAGE,
+                                displayName = dto.user?.displayName ?: currentState.displayName
+                            )
+                        } ?: it
                     }
                 }
                 .onFailure { error ->
@@ -257,6 +265,27 @@ class AppSessionViewModel(
     fun handleUnauthorized() {
         authRepository.clearLocalSession()
         _stage.value = SessionStage.Unauthenticated(expiredMessage = SESSION_EXPIRED_MESSAGE)
+    }
+
+    fun updateDisplayName(name: String) {
+        val cleaned = name.trim()
+        _stage.update { stage ->
+            val current = stage as? SessionStage.Authenticated ?: return@update stage
+            val updatedState = current.state?.let { st ->
+                st.copy(user = st.user?.copy(displayName = cleaned))
+            }
+            current.copy(displayName = cleaned, state = updatedState)
+        }
+    }
+
+    fun updateLocalConsent(granted: Boolean) {
+        _stage.update { stage ->
+            val current = stage as? SessionStage.Authenticated ?: return@update stage
+            val updatedState = current.state?.let { st ->
+                st.copy(preferences = st.preferences.copy(aiConsentGranted = granted))
+            }
+            current.copy(state = updatedState)
+        }
     }
 
     fun postBanner(message: String) {

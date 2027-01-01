@@ -6,6 +6,7 @@ package com.cashflow.app.data.remote
 import com.cashflow.app.data.remote.dto.AgentRunCreateRequestDto
 import com.cashflow.app.data.remote.dto.AgentRunDetailResponseDto
 import com.cashflow.app.data.remote.dto.AgentRunStartResponseDto
+import com.cashflow.app.data.remote.dto.AgentThreadDto
 import com.cashflow.app.data.remote.dto.DecisionRequestDto
 import com.cashflow.app.data.remote.dto.DecisionResponseDto
 import com.cashflow.app.data.remote.dto.LoginRequestDto
@@ -70,4 +71,10 @@ interface ApiService {
 
     @GET("agent/runs/{run_id}")
     suspend fun getAgentRun(@Path("run_id") runId: String): AgentRunDetailResponseDto
+
+    @GET("agent/threads/active")
+    suspend fun getActiveThread(): AgentThreadDto
+
+    @POST("agent/threads")
+    suspend fun createThread(): AgentThreadDto
 }

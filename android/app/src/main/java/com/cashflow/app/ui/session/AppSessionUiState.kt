@@ -22,6 +22,7 @@ sealed interface SessionStage {
         val isOffline: Boolean = false,
         val lastSyncedWib: String? = null,
         val stateError: String? = null,
-        val statusBanner: String? = null
+        val statusBanner: String? = null,
+        val displayName: String = ""
     ) : SessionStage
 }
