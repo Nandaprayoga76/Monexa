@@ -17,6 +17,7 @@ from core.models import (
     FeedbackLog,
     Proposal,
     SavedPlan,
+    SavingsGoal,
     Transaction,
     User,
 )
@@ -112,6 +113,10 @@ def test_demo_reset_f01_and_non_demo_forbidden(client: Client) -> None:
     assert "baseline_projection" in data
     assert "watchdog_alert" in data
     assert "saved_plans" in data
+    assert "savings_goals" in data
+    assert "preferences" in data
+    assert "safe_to_spend_rp" in data
+    assert "active_thread_id" in data
     assert "transactions" in data
     assert "pending_run_id" in data
 
@@ -315,6 +320,7 @@ def test_f01_plan_approve_cap_50k_reject_and_cross_account_403(client: Client) -
     assert approved["version"] == 2
     assert approved["actual_balance_rp"] == 500_000
     assert approved["cap_rp"] == 50_000
+    assert approved["safe_to_spend_rp"] == 50_000
     assert SavedPlan.objects.filter(user=user_a).count() == 1
 
     replay = client.post(
@@ -439,6 +445,8 @@ def test_plan_no_safe_options_returns_422_and_openapi_docs(client: Client) -> No
         "/api/mutate",
         "/api/plan",
         "/api/decision",
+        "/api/agent/threads/active",
+        "/api/agent/threads",
         "/api/demo/reset-f01",
     ):
         assert expected_path in paths, f"Missing OpenAPI path: {expected_path}"
@@ -566,16 +574,15 @@ def test_fallback_plan_forwards_user_constraint_keep_purchase(client: Client) ->
         amount_rp=200_000,
         due_date=today + timedelta(days=1),
         priority=5,
-        recurrence="none",
+        repeat_rule={"preset": "none"},
     )
-    goal = AgendaEvent.objects.create(
+    goal = SavingsGoal.objects.create(
         user=user,
-        kind="goal",
         title="Flexible Goal",
-        amount_rp=250_000,
+        target_rp=250_000,
+        saved_rp=0,
         due_date=today + timedelta(days=2),
         priority=1,
-        recurrence="none",
     )
     token = str(_login(client, "constraint_user")["access_token"])
 

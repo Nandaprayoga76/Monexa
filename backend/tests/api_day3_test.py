@@ -26,7 +26,7 @@ from core.llm.types import (
     ModelTarget,
     ToolCall,
 )
-from core.models import AccountProfile, AgendaEvent, AgentRun, Transaction, User
+from core.models import AccountProfile, AgendaEvent, AgentRun, SavingsGoal, Transaction, User
 from core.orchestrator import start_agent_run
 from core.schemas import AgentRunCreateIn
 
@@ -120,10 +120,10 @@ def _f01_script_handler(target: ModelTarget, messages: list[CanonicalMessage], _
             target.tier,
             50,
         )
-    if "get_behavior" not in tool_names_done:
+    if "query_ledger" not in tool_names_done:
         return LLMResponse(
             None,
-            (ToolCall("c2", "get_behavior", {}),),
+            (ToolCall("c2", "query_ledger", {}),),
             target.provider,
             target.model,
             target.tier,
@@ -191,6 +191,56 @@ def test_consent_required_stale_version_and_cross_account_isolation(client: Clie
     assert no_consent.status_code == 422
     assert no_consent.json()["code"] == "CONSENT_REQUIRED"
 
+    # INV-07: persetujuan sesi aktif memungkinkan run berikutnya tanpa llm_consent=True,
+    # dan pencabutan via update_profile kembali memblokir dengan 422 CONSENT_REQUIRED.
+    grant_run = client.post(
+        "/api/agent/runs",
+        data=json.dumps(
+            {
+                "goal_text": "write a hello world program",
+                "llm_consent": True,
+                "grant_session_consent": True,
+                "expected_version": 1,
+            }
+        ),
+        content_type="application/json",
+        **_headers(token_a),
+    )
+    assert grant_run.status_code == 200
+    assert AccountProfile.objects.get(user__username="demo_f01").ai_consent_granted is True
+
+    after_grant = client.post(
+        "/api/agent/runs",
+        data=json.dumps({"goal_text": "write a hello world program", "llm_consent": False, "expected_version": 1}),
+        content_type="application/json",
+        **_headers(token_a),
+    )
+    assert after_grant.status_code == 200
+
+    revoke_resp = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "update_profile",
+                "expected_version": 1,
+                "ai_consent_granted": False,
+            }
+        ),
+        content_type="application/json",
+        **_headers(token_a, idem_key=f"revoke-{uuid.uuid4()}"),
+    )
+    assert revoke_resp.status_code == 200
+    assert AccountProfile.objects.get(user__username="demo_f01").ai_consent_granted is False
+
+    after_revoke = client.post(
+        "/api/agent/runs",
+        data=json.dumps({"goal_text": "Buy Rp200.000 today?", "llm_consent": False, "expected_version": 2}),
+        content_type="application/json",
+        **_headers(token_a),
+    )
+    assert after_revoke.status_code == 422
+    assert after_revoke.json()["code"] == "CONSENT_REQUIRED"
+
     stale = client.post(
         "/api/agent/runs",
         data=json.dumps({"goal_text": "Buy Rp200.000 today?", "llm_consent": True, "expected_version": 99}),
@@ -202,7 +252,7 @@ def test_consent_required_stale_version_and_cross_account_isolation(client: Clie
 
     ok_run = client.post(
         "/api/agent/runs",
-        data=json.dumps({"goal_text": "write a hello world program", "llm_consent": True, "expected_version": 1}),
+        data=json.dumps({"goal_text": "write a hello world program", "llm_consent": True, "expected_version": 2}),
         content_type="application/json",
         **_headers(token_a),
     )
@@ -252,7 +302,7 @@ def test_live_f01_end_to_end_and_human_approval(client: Client) -> None:
     assert detail["mode"] == "live"
     assert [step["step"] for step in detail["trace_json"]] == [
         "get_conflicts",
-        "get_behavior",
+        "query_ledger",
         "compare_alternatives",
         "prepare_proposal",
     ]
@@ -339,36 +389,67 @@ def test_mid_loop_failover_and_tier3_and_tier4_fallback(client: Client) -> None:
 @override_settings(AGENT_RUN_ASYNC=False)
 def test_pii_privacy_and_anti_abuse_guardrails(client: Client) -> None:
     user_a = _make_user("budi_santoso", is_demo=True)
+    user_a.display_name = "Budi Raharjo"
+    user_a.email = "budi.canary@example.com"
+    user_a.save(update_fields=["display_name", "email"])
     token_a = _login(client, "budi_santoso")
     _reset_f01(client, token_a)
 
-    # Suntikkan PII sensitif ke title & note di PostgreSQL.
+    # Suntikkan canary PII ke note, title transaksi/agenda/target (v2.0: judul non-PII tetap diizinkan setelah disamarkan).
     Transaction.objects.create(
         user=user_a,
         tx_type="expense",
+        title="Makan Siang budi.canary@example.com 081234567890 Budi Raharjo",
         amount_rp=10_000,
         category="food",
         tx_date=engine.today_jakarta(),
-        note="PRIVATE_NOTE_TOKEN budi@example.com 081234567890",
+        note="PRIVATE_NOTE_TOKEN budi.canary@example.com 081234567890",
         dedup_hash="a" * 64,
     )
     AgendaEvent.objects.create(
         user=user_a,
         kind="bill",
-        title="PRIVATE_TITLE_TOKEN",
+        title="Sewa Kos",
         amount_rp=5_000,
         due_date=engine.today_jakarta() + timedelta(days=3),
         priority=4,
-        recurrence="none",
+        repeat_rule={"preset": "none"},
+    )
+    AgendaEvent.objects.create(
+        user=user_a,
+        kind="bill",
+        title="Tagihan budi_santoso rek 1234567890123456 +62 812-3456-7890",
+        amount_rp=4_000,
+        due_date=engine.today_jakarta() + timedelta(days=4),
+        priority=3,
+        repeat_rule={"preset": "none"},
+    )
+    SavingsGoal.objects.create(
+        user=user_a,
+        title="Tabungan Budi Raharjo 3201234567890123",
+        target_rp=100_000,
+        saved_rp=10_000,
+        due_date=engine.today_jakarta() + timedelta(days=10),
+        priority=2,
     )
 
-    router, ds_prov, _gem_prov = _make_router(_f01_script_handler, _fail_handler())
+    def _pii_inspection_handler(target: ModelTarget, messages: list[CanonicalMessage], _tools: Any) -> LLMResponse:
+        done = [m.tool_name for m in messages if m.role == "tool"]
+        if "query_ledger" not in done:
+            return LLMResponse(None, (ToolCall("p1", "query_ledger", {}),), target.provider, target.model, target.tier, 10)
+        if "query_agenda" not in done:
+            return LLMResponse(None, (ToolCall("p2", "query_agenda", {}),), target.provider, target.model, target.tier, 10)
+        if "check_goal_feasibility" not in done:
+            return LLMResponse(None, (ToolCall("p3", "check_goal_feasibility", {}),), target.provider, target.model, target.tier, 10)
+        return _f01_script_handler(target, messages, _tools)
+
+    router, ds_prov, _gem_prov = _make_router(_pii_inspection_handler, _fail_handler())
     started = start_agent_run(
         user_a,
         AgentRunCreateIn(
             goal_text=(
-                "Cek beli Rp200.000 hari ini, hubungi budi@example.com "
-                "+62 812-3456-7890 rek 1234567890123456 akun budi_santoso"
+                "Cek beli Rp200.000 hari ini, hubungi budi.canary@example.com "
+                "+62 812-3456-7890 rek 1234567890123456 akun budi_santoso Budi Raharjo"
             ),
             llm_consent=True,
             expected_version=1,
@@ -383,18 +464,23 @@ def test_pii_privacy_and_anti_abuse_guardrails(client: Client) -> None:
         ]
     )
     for secret in (
-        "budi@example.com",
+        "budi.canary@example.com",
         "812-3456-7890",
+        "081234567890",
         "1234567890123456",
+        "3201234567890123",
         "budi_santoso",
+        "Budi Raharjo",
         "PRIVATE_NOTE_TOKEN",
-        "PRIVATE_TITLE_TOKEN",
     ):
         assert secret not in payload_dump, f"PII leaked into LLM payload: {secret}"
+    # Judul non-PII yang sudah disamarkan tetap diperbolehkan di v2.0.
+    assert "Sewa Kos" in payload_dump
 
     run_detail = client.get(f"/api/agent/runs/{started['run_id']}", **_headers(token_a)).json()
     assert "PRIVATE_NOTE_TOKEN" not in json.dumps(run_detail["trace_json"])
-    assert "PRIVATE_TITLE_TOKEN" not in json.dumps(run_detail["trace_json"])
+    assert "PRIVATE_NOTE_TOKEN" not in run_detail["assistant_message"]
+    assert "budi.canary@example.com" not in run_detail["assistant_message"]
 
     # Uji anti-abuse: tidak memanggil LLM sama sekali.
     abuse_router, abuse_ds, abuse_gem = _make_router(_f01_script_handler, _f01_script_handler)
@@ -454,7 +540,7 @@ def test_tool_guards_forged_option_duplicate_loop_and_counter_run(client: Client
 
     # Loop pemanggilan tool identik berulang wajib diputus.
     def _loop_tool(target: ModelTarget, _messages: Any, _tools: Any) -> LLMResponse:
-        return LLMResponse(None, (ToolCall("l1", "get_behavior", {}),), target.provider, target.model, target.tier, 10)
+        return LLMResponse(None, (ToolCall("l1", "query_ledger", {}),), target.provider, target.model, target.tier, 10)
 
     r_loop, ds_loop, _ = _make_router(_loop_tool, _fail_handler())
     res_loop = start_agent_run(

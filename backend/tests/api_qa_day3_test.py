@@ -26,13 +26,13 @@ from core.llm.types import (
     ModelTarget,
     ToolCall,
 )
-from core.models import AccountProfile, AgendaEvent, Transaction, User
+from core.models import AccountProfile, AgendaEvent, SavingsGoal, Transaction, User
 from core.orchestrator import start_agent_run
 from core.schemas import AgentRunCreateIn
 
 pytestmark = pytest.mark.django_db
 
-FORBIDDEN_MUTATION_TOOLS = ("approve_proposal", "commit_plan", "modify_balance")
+FORBIDDEN_MUTATION_TOOLS = ("approve_proposal", "commit_plan", "commit_mutation", "modify_balance")
 
 
 def _make_user(
@@ -40,11 +40,13 @@ def _make_user(
     password: str = "secret-pass-123",
     *,
     email: str = "",
+    display_name: str = "",
     is_demo: bool = True,
 ) -> User:
     user = User.objects.create_user(
         username=username,
         email=email,
+        display_name=display_name,
         password=password,
         is_demo=is_demo,
     )
@@ -132,6 +134,7 @@ def _fail_handler(code: str = "server_error") -> Any:
 
 def test_tool_specs_exclude_forbidden_mutation_tools() -> None:
     exposed = {spec.name for spec in TOOL_SPECS}
+    assert len(CORE_TOOL_NAME_SET) == 8
     assert exposed == CORE_TOOL_NAME_SET
     for forbidden in FORBIDDEN_MUTATION_TOOLS:
         assert forbidden not in exposed
@@ -140,13 +143,19 @@ def test_tool_specs_exclude_forbidden_mutation_tools() -> None:
 @override_settings(AGENT_RUN_ASYNC=False)
 def test_agent_rejects_omitted_consent_and_masks_user_email_and_constraint(client: Client) -> None:
     reset_default_circuit_breaker()
-    user_a = _make_user("adrian_qa_01", email="adrian.secret@example.org", is_demo=True)
+    user_a = _make_user(
+        "adrian_qa_01",
+        email="adrian.secret@example.org",
+        display_name="Adrian Nugroho",
+        is_demo=True,
+    )
     token_a = _login(client, "adrian_qa_01")
     _reset_f01(client, token_a)
 
     Transaction.objects.create(
         user=user_a,
         tx_type="expense",
+        title="Bayar Kos adrian.secret@example.org 081299887766",
         amount_rp=15_000,
         category="food",
         tx_date=engine.today_jakarta(),
@@ -156,11 +165,28 @@ def test_agent_rejects_omitted_consent_and_masks_user_email_and_constraint(clien
     AgendaEvent.objects.create(
         user=user_a,
         kind="bill",
-        title="SENSITIVE_AGENDA_TITLE_992",
+        title="Sewa Kos",
         amount_rp=10_000,
         due_date=engine.today_jakarta() + timedelta(days=2),
         priority=4,
-        recurrence="none",
+        repeat_rule={"preset": "none"},
+    )
+    AgendaEvent.objects.create(
+        user=user_a,
+        kind="bill",
+        title="Tagihan Adrian Nugroho 3201234567890123",
+        amount_rp=12_000,
+        due_date=engine.today_jakarta() + timedelta(days=3),
+        priority=4,
+        repeat_rule={"preset": "none"},
+    )
+    SavingsGoal.objects.create(
+        user=user_a,
+        title="Target adrian_qa_01 081299887766",
+        target_rp=100_000,
+        saved_rp=20_000,
+        due_date=engine.today_jakarta() + timedelta(days=10),
+        priority=2,
     )
 
     omitted_consent = client.post(
@@ -172,7 +198,14 @@ def test_agent_rejects_omitted_consent_and_masks_user_email_and_constraint(clien
     assert omitted_consent.status_code == 422
     assert "detail" in omitted_consent.json() or omitted_consent.json().get("code") == "CONSENT_REQUIRED"
 
-    def _finish_immediately(target: ModelTarget, _msgs: Any, _tools: Any) -> LLMResponse:
+    def _call_read_tools_and_finish(target: ModelTarget, msgs: list[CanonicalMessage], _tools: Any) -> LLMResponse:
+        done = [m.tool_name for m in msgs if m.role == "tool"]
+        if "query_ledger" not in done:
+            return LLMResponse(None, (ToolCall("q1", "query_ledger", {}),), target.provider, target.model, target.tier, 10)
+        if "query_agenda" not in done:
+            return LLMResponse(None, (ToolCall("q2", "query_agenda", {}),), target.provider, target.model, target.tier, 10)
+        if "check_goal_feasibility" not in done:
+            return LLMResponse(None, (ToolCall("q3", "check_goal_feasibility", {}),), target.provider, target.model, target.tier, 10)
         return LLMResponse(
             '{"status":"needs_clarification","message":"Mohon konfirmasi nominal pembelian."}',
             (),
@@ -182,11 +215,11 @@ def test_agent_rejects_omitted_consent_and_masks_user_email_and_constraint(clien
             15,
         )
 
-    router, ds_prov, _ = _make_router(_finish_immediately, _fail_handler())
+    router, ds_prov, _ = _make_router(_call_read_tools_and_finish, _fail_handler())
     started = start_agent_run(
         user_a,
         AgentRunCreateIn(
-            goal_text="Cek beli Rp200.000 hari ini untuk adrian_qa_01",
+            goal_text="Cek beli Rp200.000 hari ini untuk adrian_qa_01 Adrian Nugroho",
             user_constraint="Hubungi adrian.secret@example.org atau 081299887766 / 3201234567890123",
             llm_consent=True,
             expected_version=1,
@@ -202,17 +235,18 @@ def test_agent_rejects_omitted_consent_and_masks_user_email_and_constraint(clien
     )
     for sensitive in (
         "adrian_qa_01",
+        "Adrian Nugroho",
         "adrian.secret@example.org",
         "081299887766",
         "3201234567890123",
         "SENSITIVE_TX_NOTE_991",
-        "SENSITIVE_AGENDA_TITLE_992",
     ):
         assert sensitive not in payload_dump, f"PII bocor ke payload LLM: {sensitive}"
+    assert "Sewa Kos" in payload_dump
 
     detail = client.get(f"/api/agent/runs/{started['run_id']}", **_headers(token_a)).json()
     detail_dump = json.dumps(detail)
-    for hidden_col in ("SENSITIVE_TX_NOTE_991", "SENSITIVE_AGENDA_TITLE_992", "adrian.secret@example.org"):
+    for hidden_col in ("SENSITIVE_TX_NOTE_991", "adrian.secret@example.org", "Adrian Nugroho"):
         assert hidden_col not in detail_dump
 
 
@@ -263,10 +297,11 @@ def test_orchestrator_enforces_max_5_turns_budget_and_malformed_args(client: Cli
         assert len(ds_budget.calls) == 0
         assert len(gem_budget.calls) == 0
 
-    # 3. Tool terlarang (approve_proposal, commit_plan) & argumen rusak (bool/string/horizon salah) -> langsung abort.
+    # 3. Tool terlarang (approve_proposal, commit_plan, commit_mutation) & argumen rusak (bool/string/horizon salah) -> langsung abort.
     bad_calls = [
         ToolCall("b1", "approve_proposal", {"proposal_id": "1"}),
         ToolCall("b2", "commit_plan", {"plan_id": "1"}),
+        ToolCall("b2m", "commit_mutation", {"proposal_id": "1"}),
         ToolCall("b3", "get_conflicts", {"purchase_amount_rp": True, "purchase_date": today_iso, "horizon_days": 14}),
         ToolCall("b4", "get_conflicts", {"purchase_amount_rp": 200_000, "purchase_date": "invalid-date", "horizon_days": 14}),
         ToolCall("b5", "get_conflicts", {"purchase_amount_rp": 200_000, "purchase_date": today_iso, "horizon_days": 45}),
