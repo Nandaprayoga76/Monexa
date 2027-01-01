@@ -1,0 +1,146 @@
+# Name shown in the GitHub "Actions" tab
+name: CI
+
+# WHEN this robot wakes up and runs
+on:
+  # 1. Runs when Devs push work to feature/fix branches (catches bugs BEFORE QA pulls)
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+      - "chore/**"
+  # 2. Runs when QA opens or updates a Pull Request targeting main
+  pull_request:
+    branches:
+      - main
+
+# If someone pushes twice in a row on the same branch, cancel the older run to save time
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Security best practice: this workflow only needs read access to your code
+permissions:
+  contents: read
+
+# JOBS run in parallel on separate clean Linux computers in GitHub's cloud
+jobs:
+  # =========================================================================
+  # JOB 1: Backend (Python + Django + PostgreSQL 16)
+  # =========================================================================
+  backend:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+
+    # Spin up a temporary PostgreSQL 16 database just for this test run
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: cashflow_test
+          POSTGRES_USER: cashflow_ci
+          POSTGRES_PASSWORD: cashflow_ci_password
+        ports:
+          - 5432:5432
+        # Wait until Postgres is actually ready to accept connections
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # Dummy environment variables used ONLY inside this temporary test machine
+    env:
+      APP_ENV: test
+      APP_NAME: CashflowCI
+      DJANGO_SECRET_KEY: ci-only-secret-key-never-use-in-production
+      JWT_SECRET_KEY: ci-only-jwt-secret-key-at-least-32-bytes-long
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: cashflow_test
+      DB_USER: cashflow_ci
+      DB_PASSWORD: cashflow_ci_password
+      DATABASE_URL: postgres://cashflow_ci:cashflow_ci_password@127.0.0.1:5432/cashflow_test
+      DEMO_F01_PASSWORD: ci-demo-f01-password
+      DEMO_B_PASSWORD: ci-demo-b-password
+
+    steps:
+      # Download your repository code onto the virtual machine
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Install Python 3.12 and cache pip packages so future runs are faster
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      # Check 1: Fast pure-Python tests (engine, scrubber, guardrails, router)
+      - name: Run pure-Python unit tests
+        env:
+          PYTHONPATH: backend
+        run: python -m unittest discover -s backend/tests -p "test_*.py" -v
+
+      # Check 2: Catch forgotten Django migrations before QA or Prod hits them
+      - name: Check Django migration drift & system health
+        run: |
+          python backend/manage.py makemigrations --check --dry-run
+          python backend/manage.py check
+
+      # Check 3: Full API, DB, and security tests against the temporary Postgres 16
+      - name: Run pytest integration & security suite
+        run: pytest backend/tests/ -v
+
+  # =========================================================================
+  # JOB 2: Android (Java 17 + Android SDK 36 + Gradle)
+  # =========================================================================
+  android:
+    name: Android Tests & Debug Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Install Java 17 (required by your build.gradle.kts)
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Install Android command-line tools and API level 36
+      - name: Set up Android SDK 36
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 36 platform & build-tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      # Enable Gradle caching so builds don't re-download every library each time
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      # Create a temporary local.properties (since the real one is gitignored)
+      - name: Create CI local.properties
+        run: |
+          cat << 'EOF' > android/local.properties
+          APP_NAME=CashflowCI
+          API_BASE_URL=http://10.0.2.2:8000
+          DEMO_F01_PASSWORD=ci-demo-f01-password
+          DEMO_B_PASSWORD=ci-demo-b-password
+          EOF
+
+      # Ensure gradlew is executable on Linux (fixes common Windows-commit issues)
+      - name: Run Android unit tests and build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
