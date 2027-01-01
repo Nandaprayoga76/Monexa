@@ -1,5 +1,5 @@
 /**
- * Bilah navigasi bawah 5 tab (Agen, Catatan, Goals, Academy, Profil) bergaya Lagoon.
+ * Bilah navigasi bawah 5 tab (Dasbor, Catatan, Target, Academy, Kalender) bergaya Lagoon v2.0.
  */
 package com.cashflow.app.ui.components
 
@@ -20,7 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,11 +40,11 @@ import androidx.compose.ui.unit.dp
 import com.cashflow.app.ui.theme.LagoonColors
 
 enum class LagoonTab(val label: String) {
-    AGENT("Agen"),
+    DASHBOARD("Dasbor"),
     NOTES("Catatan"),
-    GOALS("Goals"),
+    GOALS("Target"),
     ACADEMY("Academy"),
-    PROFILE("Profil")
+    CALENDAR("Kalender")
 }
 
 @Composable
@@ -95,37 +96,19 @@ fun LagoonBottomBar(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        when (tab) {
-                            LagoonTab.AGENT -> AppWaveLogo(
-                                color = contentColor,
-                                width = 28.dp,
-                                strokeWidthFactor = 5.4f
-                            )
-                            LagoonTab.NOTES -> Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ReceiptLong,
-                                contentDescription = null,
-                                tint = contentColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            LagoonTab.GOALS -> Icon(
-                                imageVector = Icons.Outlined.TrackChanges,
-                                contentDescription = null,
-                                tint = contentColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            LagoonTab.ACADEMY -> Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.MenuBook,
-                                contentDescription = null,
-                                tint = contentColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            LagoonTab.PROFILE -> Icon(
-                                imageVector = Icons.Outlined.Person,
-                                contentDescription = null,
-                                tint = contentColor,
-                                modifier = Modifier.size(22.dp)
-                            )
+                        val icon = when (tab) {
+                            LagoonTab.DASHBOARD -> Icons.Outlined.GridView
+                            LagoonTab.NOTES -> Icons.AutoMirrored.Outlined.ReceiptLong
+                            LagoonTab.GOALS -> Icons.Outlined.TrackChanges
+                            LagoonTab.ACADEMY -> Icons.AutoMirrored.Outlined.MenuBook
+                            LagoonTab.CALENDAR -> Icons.Outlined.CalendarMonth
                         }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                     Text(
                         text = tab.label,
