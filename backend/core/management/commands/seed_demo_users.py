@@ -10,9 +10,9 @@ from django.core.management.base import BaseCommand, CommandError
 from core.models import AccountProfile, User
 from core.services import reset_demo_f01
 
-DEFAULT_DEMO_USERS: tuple[tuple[str, str], ...] = (
-    ("demo_f01", "DEMO_F01_PASSWORD"),
-    ("demo_b", "DEMO_B_PASSWORD"),
+DEFAULT_DEMO_USERS: tuple[tuple[str, str, str], ...] = (
+    ("demo_f01", "DEMO_F01_PASSWORD", "Demo F01"),
+    ("demo_b", "DEMO_B_PASSWORD", "Demo B"),
 )
 
 
@@ -20,7 +20,7 @@ class Command(BaseCommand):
     help = "Create or update demo_f01 and demo_b accounts with canonical F01 data."
 
     def handle(self, *args: object, **options: object) -> None:
-        for username, env_var in DEFAULT_DEMO_USERS:
+        for username, env_var, default_display_name in DEFAULT_DEMO_USERS:
             env_password = os.environ.get(env_var, "").strip()
             default_dev_password = f"{username}-local-dev"
             if settings.IS_PRODUCTION and (not env_password or env_password == default_dev_password):
@@ -30,8 +30,14 @@ class Command(BaseCommand):
             password = env_password or default_dev_password
             user, created = User.objects.get_or_create(
                 username=username,
-                defaults={"is_demo": True, "is_active": True},
+                defaults={
+                    "display_name": default_display_name,
+                    "is_demo": True,
+                    "is_active": True,
+                },
             )
+            if not user.display_name:
+                user.display_name = default_display_name
             if not user.is_demo:
                 user.is_demo = True
             if created or (env_password and not user.check_password(password)):
