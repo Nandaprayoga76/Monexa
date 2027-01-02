@@ -187,6 +187,149 @@ object RepeatRuleExpander {
             return totalCount < maxCount && !occDate.isAfter(hardEnd)
         }
 
+        if (rule.endType != "count" && startDate.isBefore(rangeStart)) {
+            val fastForwardStart = firstOccurrenceOnOrAfter(startDate, rule, rangeStart) ?: return emptyList()
+            if (fastForwardStart.isAfter(hardEnd)) return emptyList()
+            when {
+                rule.preset == "daily" || (rule.preset == "custom" && rule.freq == "daily") -> {
+                    val stepDays = (if (rule.preset == "daily") 1 else rule.interval).toLong()
+                    var current = fastForwardStart
+                    var emitted = 0
+                    while (!current.isAfter(hardEnd) && emitted < MAX_EXPANSION_STEPS) {
+                        val iso = current.format(API_DATE_FORMATTER)
+                        results.add(
+                            AgendaOccurrenceItem(
+                                eventId = eventId,
+                                title = title,
+                                kind = kind,
+                                amountRp = amountRp,
+                                priority = priority,
+                                occurrenceDate = current,
+                                isRealized = realizedDates.contains(iso),
+                                repeatRule = rule
+                            )
+                        )
+                        emitted += 1
+                        current = current.plusDays(stepDays)
+                    }
+                    return results
+                }
+                rule.preset == "weekdays" -> {
+                    var current = fastForwardStart
+                    var emitted = 0
+                    while (!current.isAfter(hardEnd) && emitted < MAX_EXPANSION_STEPS) {
+                        val iso = current.format(API_DATE_FORMATTER)
+                        results.add(
+                            AgendaOccurrenceItem(
+                                eventId = eventId,
+                                title = title,
+                                kind = kind,
+                                amountRp = amountRp,
+                                priority = priority,
+                                occurrenceDate = current,
+                                isRealized = realizedDates.contains(iso),
+                                repeatRule = rule
+                            )
+                        )
+                        emitted += 1
+                        current = nextWeekday(current)
+                    }
+                    return results
+                }
+                rule.preset == "weekly" || rule.preset == "biweekly" ||
+                    (rule.preset == "custom" && rule.freq == "weekly") -> {
+                    val weekInterval = when (rule.preset) {
+                        "weekly" -> 1L
+                        "biweekly" -> 2L
+                        else -> rule.interval.toLong()
+                    }
+                    val startDow = dayOfWeekIndex(startDate)
+                    val targetDays = if (rule.preset == "custom") rule.byDay else listOf(startDow)
+                    val startWeek = startDate.minusDays(startDow.toLong())
+                    val firstWeek = fastForwardStart.minusDays(dayOfWeekIndex(fastForwardStart).toLong())
+                    var weekIdx = maxOf(
+                        0L,
+                        (java.time.temporal.ChronoUnit.DAYS.between(startWeek, firstWeek) / 7L) / weekInterval
+                    )
+                    var emitted = 0
+                    while (emitted < MAX_EXPANSION_STEPS) {
+                        val weekStart = startWeek.plusDays(7L * weekInterval * weekIdx)
+                        if (weekStart.isAfter(hardEnd)) break
+                        for (dayIdx in targetDays) {
+                            val occDate = weekStart.plusDays(dayIdx.toLong())
+                            if (occDate.isBefore(rangeStart)) continue
+                            if (occDate.isAfter(hardEnd)) return results
+                            val iso = occDate.format(API_DATE_FORMATTER)
+                            results.add(
+                                AgendaOccurrenceItem(
+                                    eventId = eventId,
+                                    title = title,
+                                    kind = kind,
+                                    amountRp = amountRp,
+                                    priority = priority,
+                                    occurrenceDate = occDate,
+                                    isRealized = realizedDates.contains(iso),
+                                    repeatRule = rule
+                                )
+                            )
+                            emitted += 1
+                            if (emitted >= MAX_EXPANSION_STEPS) return results
+                        }
+                        weekIdx += 1L
+                    }
+                    return results
+                }
+                rule.preset == "monthly" || (rule.preset == "custom" && rule.freq == "monthly") -> {
+                    val monthStep = (if (rule.preset == "monthly") 1 else rule.interval).toLong()
+                    val baseMonths = (fastForwardStart.year - startDate.year) * 12L +
+                        (fastForwardStart.monthValue - startDate.monthValue)
+                    val baseK = maxOf(0L, baseMonths / monthStep)
+                    for (offset in 0 until MAX_EXPANSION_STEPS) {
+                        val occDate = startDate.plusMonths((baseK + offset) * monthStep)
+                        if (occDate.isBefore(rangeStart)) continue
+                        if (occDate.isAfter(hardEnd)) break
+                        val iso = occDate.format(API_DATE_FORMATTER)
+                        results.add(
+                            AgendaOccurrenceItem(
+                                eventId = eventId,
+                                title = title,
+                                kind = kind,
+                                amountRp = amountRp,
+                                priority = priority,
+                                occurrenceDate = occDate,
+                                isRealized = realizedDates.contains(iso),
+                                repeatRule = rule
+                            )
+                        )
+                    }
+                    return results
+                }
+                rule.preset == "yearly" || (rule.preset == "custom" && rule.freq == "yearly") -> {
+                    val yearStep = (if (rule.preset == "yearly") 1 else rule.interval).toLong()
+                    val baseK = maxOf(0L, (fastForwardStart.year - startDate.year).toLong() / yearStep)
+                    for (offset in 0 until MAX_EXPANSION_STEPS) {
+                        val occDate = startDate.plusYears((baseK + offset) * yearStep)
+                        if (occDate.isBefore(rangeStart)) continue
+                        if (occDate.isAfter(hardEnd)) break
+                        val iso = occDate.format(API_DATE_FORMATTER)
+                        results.add(
+                            AgendaOccurrenceItem(
+                                eventId = eventId,
+                                title = title,
+                                kind = kind,
+                                amountRp = amountRp,
+                                priority = priority,
+                                occurrenceDate = occDate,
+                                isRealized = realizedDates.contains(iso),
+                                repeatRule = rule
+                            )
+                        )
+                    }
+                    return results
+                }
+            }
+        }
+
         when {
             rule.preset == "daily" || (rule.preset == "custom" && rule.freq == "daily") -> {
                 val stepDays = (if (rule.preset == "daily") 1 else rule.interval).toLong()
@@ -198,12 +341,12 @@ object RepeatRuleExpander {
             }
 
             rule.preset == "weekdays" -> {
-                var current = startDate
-                for (step in 0 until MAX_EXPANSION_STEPS) {
-                    if (current.isAfter(hardEnd)) break
-                    val dow = dayOfWeekIndex(current)
-                    if (dow in 1..5 && !visit(current)) break
-                    current = current.plusDays(1L)
+                var current = firstWeekdayOnOrAfter(startDate)
+                var emitted = 0
+                while (!current.isAfter(hardEnd) && emitted < MAX_EXPANSION_STEPS) {
+                    if (!visit(current)) break
+                    emitted += 1
+                    current = nextWeekday(current)
                 }
             }
 
@@ -217,11 +360,17 @@ object RepeatRuleExpander {
                 val targetDays = if (rule.preset == "custom") rule.byDay else listOf(startDow)
                 var weekStart = startDate.minusDays(startDow.toLong())
                 var stop = false
-                for (week in 0 until MAX_EXPANSION_STEPS) {
-                    if (stop || (week > 0 && weekStart.isAfter(hardEnd))) break
+                var emitted = 0
+                while (!stop && emitted < MAX_EXPANSION_STEPS && !weekStart.isAfter(hardEnd)) {
                     for (dayIdx in targetDays) {
                         val occDate = weekStart.plusDays(dayIdx.toLong())
+                        if (occDate.isBefore(startDate)) continue
                         if (!visit(occDate)) {
+                            stop = true
+                            break
+                        }
+                        emitted += 1
+                        if (emitted >= MAX_EXPANSION_STEPS) {
                             stop = true
                             break
                         }
@@ -297,6 +446,120 @@ object RepeatRuleExpander {
             else -> ""
         }
         return "$base$suffix"
+    }
+
+    fun nextRelevantOccurrence(
+        eventId: String,
+        title: String,
+        kind: String,
+        amountRp: Long,
+        priority: Int,
+        startDate: LocalDate,
+        repeatRule: RepeatRuleModel,
+        realizedDates: Set<String>,
+        today: LocalDate,
+        lookaheadDays: Long = 60L
+    ): AgendaOccurrenceItem? {
+        val rule = normalize(startDate, repeatRule)
+        val rangeEnd = today.plusDays(lookaheadDays)
+        val isHighFreq = rule.preset in setOf("daily", "weekdays", "weekly", "biweekly") ||
+            (rule.preset == "custom" && rule.freq in setOf("daily", "weekly"))
+        val searchStart = if (startDate.isBefore(today) && (kind == "bill" || kind == "essential")) {
+            if (isHighFreq) today.minusDays(7L).coerceAtLeast(startDate) else startDate
+        } else {
+            today
+        }
+        val occurrences = expandOccurrences(
+            eventId = eventId,
+            title = title,
+            kind = kind,
+            amountRp = amountRp,
+            priority = priority,
+            startDate = startDate,
+            repeatRule = rule,
+            realizedDates = realizedDates,
+            rangeStart = searchStart,
+            rangeEnd = rangeEnd
+        )
+        return occurrences.firstOrNull { !it.isRealized }
+            ?: occurrences.lastOrNull()
+    }
+
+    private fun firstWeekdayOnOrAfter(date: LocalDate): LocalDate = when (dayOfWeekIndex(date)) {
+        0 -> date.plusDays(1L) // Minggu -> Senin
+        6 -> date.plusDays(2L) // Sabtu -> Senin
+        else -> date
+    }
+
+    private fun nextWeekday(date: LocalDate): LocalDate = when (dayOfWeekIndex(date)) {
+        5 -> date.plusDays(3L) // Jumat -> Senin
+        6 -> date.plusDays(2L) // Sabtu -> Senin
+        else -> date.plusDays(1L)
+    }
+
+    private fun firstOccurrenceOnOrAfter(
+        startDate: LocalDate,
+        rule: RepeatRuleModel,
+        target: LocalDate
+    ): LocalDate? {
+        if (!target.isAfter(startDate)) {
+            return if (rule.preset == "weekdays") firstWeekdayOnOrAfter(startDate) else startDate
+        }
+        return when {
+            rule.preset == "none" -> null
+            rule.preset == "weekdays" -> firstWeekdayOnOrAfter(target)
+            rule.preset == "daily" || (rule.preset == "custom" && rule.freq == "daily") -> {
+                val stepDays = (if (rule.preset == "daily") 1 else rule.interval).toLong()
+                val delta = java.time.temporal.ChronoUnit.DAYS.between(startDate, target)
+                val steps = (delta + stepDays - 1L) / stepDays
+                startDate.plusDays(steps * stepDays)
+            }
+            rule.preset == "weekly" || rule.preset == "biweekly" ||
+                (rule.preset == "custom" && rule.freq == "weekly" && rule.byDay.isEmpty()) -> {
+                val stepDays = when (rule.preset) {
+                    "weekly" -> 7L
+                    "biweekly" -> 14L
+                    else -> 7L * rule.interval.toLong()
+                }
+                val delta = java.time.temporal.ChronoUnit.DAYS.between(startDate, target)
+                val steps = (delta + stepDays - 1L) / stepDays
+                startDate.plusDays(steps * stepDays)
+            }
+            rule.preset == "custom" && rule.freq == "weekly" -> {
+                val startWeek = startDate.minusDays(dayOfWeekIndex(startDate).toLong())
+                val targetWeek = target.minusDays(dayOfWeekIndex(target).toLong())
+                val weeksDelta = java.time.temporal.ChronoUnit.DAYS.between(startWeek, targetWeek) / 7L
+                var weekIdx = maxOf(0L, weeksDelta / rule.interval.toLong())
+                repeat(2) {
+                    val weekStart = startWeek.plusDays(7L * rule.interval.toLong() * weekIdx)
+                    for (dayIdx in rule.byDay) {
+                        val occ = weekStart.plusDays(dayIdx.toLong())
+                        if (!occ.isBefore(startDate) && !occ.isBefore(target)) return occ
+                    }
+                    weekIdx += 1L
+                }
+                null
+            }
+            rule.preset == "monthly" || (rule.preset == "custom" && rule.freq == "monthly") -> {
+                val monthStep = (if (rule.preset == "monthly") 1 else rule.interval).toLong()
+                val monthsDiff = (target.year - startDate.year) * 12L + (target.monthValue - startDate.monthValue)
+                var k = maxOf(0L, (monthsDiff + monthStep - 1L) / monthStep)
+                while (startDate.plusMonths(k * monthStep).isBefore(target)) {
+                    k += 1L
+                }
+                startDate.plusMonths(k * monthStep)
+            }
+            rule.preset == "yearly" || (rule.preset == "custom" && rule.freq == "yearly") -> {
+                val yearStep = (if (rule.preset == "yearly") 1 else rule.interval).toLong()
+                val yearsDiff = (target.year - startDate.year).toLong()
+                var k = maxOf(0L, (yearsDiff + yearStep - 1L) / yearStep)
+                while (startDate.plusYears(k * yearStep).isBefore(target)) {
+                    k += 1L
+                }
+                startDate.plusYears(k * yearStep)
+            }
+            else -> null
+        }
     }
 
     private fun parseIsoDateOrNull(raw: String?): LocalDate? {

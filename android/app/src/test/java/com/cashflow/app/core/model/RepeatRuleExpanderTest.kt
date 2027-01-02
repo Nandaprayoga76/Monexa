@@ -257,6 +257,57 @@ class RepeatRuleExpanderTest {
     }
 
     @Test
+    fun oldRecurringRules_fastForwardBeyond500Days() {
+        val today = LocalDate.of(2027, 1, 15)
+        val oldStart = today.minusDays(700L)
+
+        val daily = expand(
+            startDate = oldStart,
+            rule = RepeatRuleModel(preset = "daily"),
+            rangeStart = today,
+            rangeEnd = today.plusDays(6L)
+        )
+        assertEquals(7, daily.size)
+        assertEquals(today, daily.first().occurrenceDate)
+
+        val weekdays = expand(
+            startDate = oldStart,
+            rule = RepeatRuleModel(preset = "weekdays"),
+            rangeStart = today,
+            rangeEnd = today.plusDays(6L)
+        )
+        assertEquals(5, weekdays.size)
+        assertTrue(weekdays.all { it.occurrenceDate.dayOfWeek.value in 1..5 })
+
+        val customWeekly = expand(
+            startDate = LocalDate.of(2025, 1, 6), // Senin
+            rule = RepeatRuleModel(preset = "custom", freq = "weekly", interval = 1, byDay = listOf(1, 4)),
+            rangeStart = today,
+            rangeEnd = today.plusDays(13L)
+        )
+        assertEquals(4, customWeekly.size)
+        assertTrue(customWeekly.all { !it.occurrenceDate.isBefore(today) })
+    }
+
+    @Test
+    fun nextRelevantOccurrence_picksUnpaidOverdueOrNextUpcoming() {
+        val today = LocalDate.of(2027, 1, 15)
+        val monthly = RepeatRuleExpander.nextRelevantOccurrence(
+            eventId = "ev-m",
+            title = "Sewa",
+            kind = "bill",
+            amountRp = 500_000L,
+            priority = 5,
+            startDate = LocalDate.of(2026, 11, 10),
+            repeatRule = RepeatRuleModel(preset = "monthly"),
+            realizedDates = setOf("2026-11-10"),
+            today = today
+        )
+        assertEquals(LocalDate.of(2026, 12, 10), monthly?.occurrenceDate)
+        assertFalse(monthly?.isRealized ?: true)
+    }
+
+    @Test
     fun formatRepeatLabel_producesCanonicalIndonesianCopy() {
         val thuJan15 = LocalDate.of(2026, 1, 15) // Kamis
         assertEquals("Tidak berulang", RepeatRuleExpander.formatRepeatLabel(thuJan15, RepeatRuleModel(preset = "none")))

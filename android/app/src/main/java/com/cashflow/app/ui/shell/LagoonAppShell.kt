@@ -146,7 +146,8 @@ private fun mapBackendCategory(raw: String, isIncome: Boolean): PreviewCategory 
 private fun TransactionDto.toLiveTransactionRow(): LiveTransactionRow {
     val isIncome = txType.equals("income", ignoreCase = true)
     val parsedDate = runCatching { LocalDate.parse(txDate) }.getOrElse { DateFormatter.todayJakarta() }
-    val displayTitle = title.ifBlank { note.ifBlank { category.replaceFirstChar { it.uppercase() } } }
+    // Fallback judul transaksi ke category/default, jangan pernah memakai note privat.
+    val displayTitle = title.ifBlank { category.ifBlank { "Transaksi" }.replaceFirstChar { it.uppercase() } }
     val displayTime = txTime.take(5).takeIf { it.contains(':') && it != "00:00" }
         ?.replace(':', '.')
         ?: DateFormatter.formatWibTimeOnly(createdAt)
@@ -412,12 +413,11 @@ fun LagoonAppShell(
         income - expense
     }
     val nextBillKpi = remember(calendarItems, today) {
-        val rangeEnd = today.plusDays(DASHBOARD_BILL_LOOKAHEAD_DAYS)
         calendarItems
             .filter { it.kind == "bill" || it.kind == "essential" }
-            .flatMap { item ->
-                val start = runCatching { LocalDate.parse(item.dueDateIso) }.getOrNull() ?: return@flatMap emptyList()
-                RepeatRuleExpander.expandOccurrences(
+            .mapNotNull { item ->
+                val start = runCatching { LocalDate.parse(item.dueDateIso) }.getOrNull() ?: return@mapNotNull null
+                RepeatRuleExpander.nextRelevantOccurrence(
                     eventId = item.eventId,
                     title = item.title,
                     kind = item.kind,
@@ -426,11 +426,10 @@ fun LagoonAppShell(
                     startDate = start,
                     repeatRule = item.repeatRule,
                     realizedDates = item.realizedDates,
-                    rangeStart = today,
-                    rangeEnd = rangeEnd
-                )
+                    today = today,
+                    lookaheadDays = DASHBOARD_BILL_LOOKAHEAD_DAYS
+                )?.takeIf { !it.isRealized }
             }
-            .filter { !it.isRealized }
             .minByOrNull { it.occurrenceDate }
             ?.let { occ ->
                 DashboardBillKpi(
@@ -467,7 +466,7 @@ fun LagoonAppShell(
                 val isIncome = dto.txType.equals("income", ignoreCase = true)
                 DashboardRecentTx(
                     txId = dto.id,
-                    title = dto.title.ifBlank { dto.note.ifBlank { dto.category.replaceFirstChar { it.uppercase() } } },
+                    title = dto.title.ifBlank { dto.category.ifBlank { "Transaksi" }.replaceFirstChar { it.uppercase() } },
                     category = dto.category.replaceFirstChar { it.uppercase() },
                     dateLabel = DateFormatter.formatDisplay(dto.txDate),
                     amountRp = dto.amountRp,
@@ -844,10 +843,11 @@ fun LagoonAppShell(
                                 },
                                 onAddTransactionClick = { activeSheet = ActiveSheet.TransactionForm(null) },
                                 onAddAgendaClick = { activeSheet = ActiveSheet.AgendaForm(null) },
-                                onAgendaClick = { ev ->
-                                    activeSheet = ActiveSheet.AgendaDetail(event = ev, occurrenceDate = ev.dueDate)
+                                onAgendaClick = { ev, occDate ->
+                                    activeSheet = ActiveSheet.AgendaDetail(event = ev, occurrenceDate = occDate)
                                 },
-                                onRunHistoryClick = ::openRunHistory
+                                onRunHistoryClick = ::openRunHistory,
+                                todayDate = today
                             )
                             LagoonTab.GOALS -> GoalsTabScreen(
                                 goals = mappedGoals,
@@ -904,7 +904,8 @@ fun LagoonAppShell(
                         onSubmit = ::submitFromDock,
                         onOpenAgent = { openAgentThreadScreen(selectedTab) },
                         onAiStatusClick = { activeSheet = ActiveSheet.PrivacyInfo },
-                        hasAlert = hasDockAlert
+                        hasAlert = hasDockAlert,
+                        isRunning = agentState.isRunning
                     )
 
                     LagoonBottomBar(

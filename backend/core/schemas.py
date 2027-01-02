@@ -6,7 +6,7 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, Field, field_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, field_validator
 
 BIGINT_MIN = -(1 << 63)
 BIGINT_MAX = (1 << 63) - 1
@@ -56,7 +56,14 @@ def _reject_bool_int(value: Any) -> Any:
     return value
 
 
-StrictIntField = Annotated[int, BeforeValidator(_reject_bool_int)]
+def _check_bigint_bounds(value: int) -> int:
+    # Batas BIGINT diperiksa setelah koersi Pydantic agar string angka > BIGINT ikut tertolak 422.
+    if not (BIGINT_MIN <= value <= BIGINT_MAX):
+        raise ValueError("Integer value exceeds PostgreSQL BIGINT bounds.")
+    return value
+
+
+StrictIntField = Annotated[int, BeforeValidator(_reject_bool_int), AfterValidator(_check_bigint_bounds)]
 
 
 class RepeatRuleSchema(BaseModel):

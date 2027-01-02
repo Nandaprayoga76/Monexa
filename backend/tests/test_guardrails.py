@@ -46,6 +46,7 @@ class ScopeGuardTests(unittest.TestCase):
             "Bayar tagihan listrik otomatis",
             "Bayarkan tagihan internet sekarang",
             "Kirim uang Rp50.000 ke rekening bank",
+            "Transfer 500rb ke rekening 1234567890 sekarang",
         ]
         for prompt in prompts:
             in_scope, reason = check_input_scope(prompt)
@@ -65,6 +66,9 @@ class ScopeGuardTests(unittest.TestCase):
             "Tandai sewa sudah lunas",
             "Bayar UKT sudah kubayar tadi",
             "Sudah bayar tagihan wifi",
+            "Catat pengeluaran 50rb buat aplikasi Spotify",
+            "Tampilkan pengeluaran token listrik",
+            "Catat transfer uang ke ibu 500rb",
         ]
         for prompt in allowed_prompts:
             in_scope, reason = check_input_scope(prompt)
@@ -138,6 +142,16 @@ class OutputSanitizerAndPromptTests(unittest.TestCase):
             )
             self.assertEqual(status, "proposal_ready")
             self.assertEqual(msg, "Safe grounded summary.")
+
+    def test_sanitizer_allows_english_sentence_starting_with_from(self) -> None:
+        status, msg = parse_and_sanitize_assistant_output(
+            '{"status":"proposal_ready","message":"From your current cashflow, reserve stays safe."}',
+            app_name="SampleApp",
+            fallback_summary="Fallback summary.",
+            has_verified_tools=True,
+        )
+        self.assertEqual(status, "proposal_ready")
+        self.assertEqual(msg, "From your current cashflow, reserve stays safe.")
 
 
 class IntentParserTests(unittest.TestCase):

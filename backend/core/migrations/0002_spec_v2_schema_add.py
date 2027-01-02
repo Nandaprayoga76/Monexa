@@ -1,4 +1,4 @@
-"""Migrasi skema Spec v2.0 (13 tabel) beserta konversi aman data eksisting v1.2."""
+"""Migrasi skema aditif Spec v2.0 (tabel baru, kolom opsional, indeks, dan constraint)."""
 
 from __future__ import annotations
 
@@ -9,49 +9,6 @@ import core.models
 import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
-
-DEFAULT_TX_TITLE = "Transaksi"
-MAX_TITLE_LEN = 200
-
-
-def _migrate_v1_to_v2(apps, schema_editor) -> None:
-    transaction_model = apps.get_model("core", "Transaction")
-    agenda_event_model = apps.get_model("core", "AgendaEvent")
-    savings_goal_model = apps.get_model("core", "SavingsGoal")
-    realization_model = apps.get_model("core", "AgendaOccurrenceRealization")
-
-    # Backfill judul transaksi dari note/category sebelum field dipakai UI v2.0.
-    for tx in transaction_model.objects.all().iterator():
-        if not tx.title:
-            raw_title = (tx.note or "").strip() or (tx.category or "").strip() or DEFAULT_TX_TITLE
-            tx.title = raw_title[:MAX_TITLE_LEN]
-            tx.save(update_fields=["title"])
-
-    # Konversi recurrence lama ke JSONB, pisahkan kind="goal", dan pindahkan realisasi.
-    for ev in list(agenda_event_model.objects.all()):
-        if ev.kind == "goal":
-            savings_goal_model.objects.create(
-                user_id=ev.user_id,
-                title=ev.title,
-                target_rp=ev.amount_rp,
-                saved_rp=ev.amount_rp if ev.realized_tx_id else 0,
-                due_date=ev.due_date,
-                priority=ev.priority,
-                icon="target",
-            )
-            ev.delete()
-            continue
-
-        ev.repeat_rule = {"preset": ev.recurrence or "none"}
-        ev.save(update_fields=["repeat_rule"])
-
-        if ev.realized_tx_id is not None:
-            realization_model.objects.create(
-                user_id=ev.user_id,
-                agenda_event_id=ev.id,
-                occurrence_date=ev.due_date,
-                realized_tx_id=ev.realized_tx_id,
-            )
 
 
 class Migration(migrations.Migration):
@@ -215,7 +172,7 @@ class Migration(migrations.Migration):
                     models.OneToOneField(
                         blank=True,
                         null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
+                        on_delete=django.db.models.deletion.CASCADE,
                         related_name="realized_occurrence",
                         to="core.transaction",
                     ),
@@ -285,43 +242,5 @@ class Migration(migrations.Migration):
             model_name="savedplan",
             name="is_active",
             field=models.BooleanField(default=True),
-        ),
-        # Reverse dibiarkan noop karena pemisahan goal dan repeat_rule tidak kehilangan data secara permanen di skema v2.0.
-        migrations.RunPython(_migrate_v1_to_v2, migrations.RunPython.noop),
-        migrations.RemoveConstraint(
-            model_name="agendaevent",
-            name="chk_agenda_recurrence_valid",
-        ),
-        migrations.RemoveConstraint(
-            model_name="agendaevent",
-            name="chk_agenda_kind_valid",
-        ),
-        migrations.RemoveField(
-            model_name="agendaevent",
-            name="recurrence",
-        ),
-        migrations.RemoveField(
-            model_name="agendaevent",
-            name="realized_tx",
-        ),
-        migrations.AlterField(
-            model_name="agendaevent",
-            name="kind",
-            field=models.CharField(
-                choices=[
-                    ("bill", "Bill"),
-                    ("essential", "Essential"),
-                    ("income_fixed", "Fixed Income"),
-                    ("income_uncertain", "Uncertain Income"),
-                ],
-                max_length=24,
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="agendaevent",
-            constraint=models.CheckConstraint(
-                condition=models.Q(("kind__in", ["bill", "essential", "income_fixed", "income_uncertain"])),
-                name="chk_agenda_kind_valid",
-            ),
         ),
     ]

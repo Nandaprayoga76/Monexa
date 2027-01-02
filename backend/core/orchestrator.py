@@ -445,6 +445,8 @@ def _run_local_fallback(
 
     with transaction.atomic():
         profile = _lock_profile(user)
+        # Batalkan proposal parsial dari giliran LLM sebelumnya agar tidak tertinggal pending yatim.
+        Proposal.objects.filter(run=run, status="pending").update(status="stale")
         txs = list(Transaction.objects.filter(user=user))
         events = list(AgendaEvent.objects.filter(user=user))
         realized_map = _load_realized_dates_map(user)
@@ -570,17 +572,30 @@ def _run_local_fallback(
                     d["option_id"] = sign_option_id(opt.option_id, run.id, run.state_version)
                     serialized_options.append(d)
                 expires_at = engine.utc_now() + timedelta(minutes=PROPOSAL_TTL_MINUTES)
-                existing_prop = Proposal.objects.filter(run=run).order_by("-created_at").first()
-                if existing_prop is None:
-                    Proposal.objects.create(
-                        run=run,
-                        user=user,
-                        state_version=run.state_version,
-                        proposal_type="plan",
-                        options_json=serialized_options,
-                        draft_payload_json=None,
-                        status="pending",
-                        expires_at=expires_at,
+                Proposal.objects.create(
+                    run=run,
+                    user=user,
+                    state_version=run.state_version,
+                    proposal_type="plan",
+                    options_json=serialized_options,
+                    draft_payload_json=None,
+                    status="pending",
+                    expires_at=expires_at,
+                )
+                assistant_message = (
+                    f"{notice} Ditemukan {len(resolution.options)} opsi aman yang menjaga cadangan."
+                )
+            elif not resolution.options:
+                if resolution.first_breach_date is not None:
+                    assistant_message = (
+                        f"{notice} Tidak ada opsi aman dalam horizon {resolved_horizon} hari; "
+                        f"proyeksi konservatif menembus cadangan sebesar "
+                        f"{_format_rp(resolution.max_shortfall_rp)} pada "
+                        f"{resolution.first_breach_date.isoformat()}."
+                    )
+                else:
+                    assistant_message = (
+                        f"{notice} Tidak ada opsi aman yang tersedia untuk skenario ini."
                     )
 
         else:
@@ -843,7 +858,9 @@ def execute_agent_run(
     # Jika compare_alternatives menghasilkan opsi aman namun model lupa memanggil prepare_proposal,
     # kunci opsi terverifikasi tersebut agar proposal tetap tersedia bagi persetujuan manusia.
     if tool_runtime.created_proposal is None and tool_runtime.verified_options_by_id:
-        verified_list = [item[1] for item in tool_runtime.verified_options_by_id.values()]
+        verified_list = [item[1] for item in tool_runtime.verified_options_by_id.values()][
+            : engine.MAX_RETURNED_OPTIONS
+        ]
         try:
             proposal = tool_runtime.persist_proposal_from_options(verified_list)
             tool_runtime.trace_steps.append(

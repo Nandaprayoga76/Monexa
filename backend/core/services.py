@@ -329,19 +329,20 @@ def _compute_watchdog_alert(
 
     for ev in events:
         realized_dates = {r.occurrence_date for r in ev.realizations.all()}
-        if ev.kind == "income_uncertain" and ev.due_date < today and ev.due_date not in realized_dates:
+        eng_ev = engine.AgendaEvent(
+            id=str(ev.id),
+            kind=ev.kind,
+            amount_rp=ev.amount_rp,
+            due_date=ev.due_date,
+            priority=ev.priority,
+            repeat_rule=engine.parse_repeat_rule(ev.repeat_rule),
+            realized_dates=tuple(realized_dates),
+        )
+        if ev.kind == "income_uncertain" and engine.has_overdue_unpaid_occurrence(eng_ev, today):
             overdue_income_count += 1
         elif ev.kind in ("bill", "essential") and not upcoming_obligation:
             occs = engine.expand_agenda_occurrences(
-                engine.AgendaEvent(
-                    id=str(ev.id),
-                    kind=ev.kind,
-                    amount_rp=ev.amount_rp,
-                    due_date=ev.due_date,
-                    priority=ev.priority,
-                    repeat_rule=engine.parse_repeat_rule(ev.repeat_rule),
-                    realized_dates=tuple(realized_dates),
-                ),
+                eng_ev,
                 range_start=today,
                 range_end=lookahead_end,
                 include_overdue=False,
@@ -569,7 +570,8 @@ def _apply_single_mutation(
         if title_text:
             title = _validate_max_len(title_text, "title", MAX_TITLE_CHARS)
         else:
-            title = (note[:MAX_TITLE_CHARS] or category)[:MAX_TITLE_CHARS]
+            # Jangan pernah memakai note privat sebagai fallback judul transaksi (cegah kebocoran PII).
+            title = (category or "Transaksi")[:MAX_TITLE_CHARS]
         tx_time = _parse_tx_time(params.get("tx_time"), default_now=True)
         dedup_hash = _compute_dedup_hash(user.id, tx_type, amount_rp, category, tx_date, title, note)
         duplicate_warning = Transaction.objects.filter(user=user, dedup_hash=dedup_hash).exists()
@@ -595,6 +597,7 @@ def _apply_single_mutation(
         if tx.user_id != user.id:
             raise ApiError(403, "FORBIDDEN", "Cannot modify another account's transaction.")
 
+        old_amount = tx.amount_rp
         if "tx_type" in params and params["tx_type"] is not None:
             if params["tx_type"] not in ("income", "expense"):
                 raise ApiError(422, "VALIDATION_ERROR", "tx_type must be 'income' or 'expense'.")
@@ -624,21 +627,40 @@ def _apply_single_mutation(
         if "title" in params and params["title"] is not None:
             tx.title = _validate_max_len(str(params["title"]).strip(), "title", MAX_TITLE_CHARS)
 
+        update_fields = [
+            "tx_type",
+            "title",
+            "amount_rp",
+            "category",
+            "tx_date",
+            "tx_time",
+            "note",
+            "dedup_hash",
+        ]
+        # Sinkronkan SavingsGoal.saved_rp saat transaksi kontribusi target diubah nominal/jenisnya.
+        if tx.goal_id is not None:
+            goal = SavingsGoal.objects.select_for_update().filter(id=tx.goal_id, user=user).first()
+            if goal is not None:
+                if tx.tx_type != "expense":
+                    goal.saved_rp = max(0, goal.saved_rp - old_amount)
+                    goal.save(update_fields=["saved_rp", "updated_at"])
+                    tx.goal = None
+                    update_fields.append("goal")
+                elif tx.amount_rp != old_amount:
+                    new_saved = goal.saved_rp - old_amount + tx.amount_rp
+                    if new_saved > goal.target_rp:
+                        raise ApiError(
+                            422,
+                            "VALIDATION_ERROR",
+                            "Updated amount would exceed savings goal target_rp.",
+                        )
+                    goal.saved_rp = max(0, new_saved)
+                    goal.save(update_fields=["saved_rp", "updated_at"])
+
         tx.dedup_hash = _compute_dedup_hash(
             user.id, tx.tx_type, tx.amount_rp, tx.category, tx.tx_date, tx.title, tx.note
         )
-        tx.save(
-            update_fields=[
-                "tx_type",
-                "title",
-                "amount_rp",
-                "category",
-                "tx_date",
-                "tx_time",
-                "note",
-                "dedup_hash",
-            ]
-        )
+        tx.save(update_fields=update_fields)
         _deactivate_active_caps(user)
         return False, str(tx.id), "Transaction updated."
 
@@ -654,6 +676,7 @@ def _apply_single_mutation(
             if goal is not None:
                 goal.saved_rp = max(0, goal.saved_rp - tx.amount_rp)
                 goal.save(update_fields=["saved_rp", "updated_at"])
+        AgendaOccurrenceRealization.objects.filter(user=user, realized_tx=tx).delete()
         tx.delete()
         _deactivate_active_caps(user)
         return False, None, "Transaction deleted."
@@ -738,6 +761,20 @@ def _apply_single_mutation(
             raise ApiError(403, "FORBIDDEN", "Cannot realize another account's agenda event.")
 
         occ_date = _parse_date_param(params.get("occurrence_date"), "occurrence_date", allow_none=True) or ev.due_date
+        eng_ev = engine.AgendaEvent(
+            id=str(ev.id),
+            kind=ev.kind,
+            amount_rp=ev.amount_rp,
+            due_date=ev.due_date,
+            priority=ev.priority,
+            repeat_rule=engine.parse_repeat_rule(ev.repeat_rule),
+        )
+        if not engine.is_scheduled_occurrence(eng_ev, occ_date):
+            raise ApiError(
+                422,
+                "INVALID_OCCURRENCE_DATE",
+                f"occurrence_date {occ_date.isoformat()} does not match this agenda event's schedule.",
+            )
         if AgendaOccurrenceRealization.objects.filter(agenda_event=ev, occurrence_date=occ_date).exists():
             raise ApiError(409, "ALREADY_REALIZED", "Agenda occurrence has already been realized.")
 
@@ -1443,8 +1480,14 @@ def execute_fallback_plan(user: User, payload: PlanIn) -> dict[str, Any]:
                 },
             )
         else:
+            from core.agent_tools import sign_option_id
+
             expires_at = engine.utc_now() + timedelta(minutes=PROPOSAL_TTL_MINUTES)
-            serialized_options = [opt.to_dict() for opt in resolution.options]
+            serialized_options = []
+            for opt in resolution.options:
+                opt_dict = opt.to_dict()
+                opt_dict["option_id"] = sign_option_id(opt.option_id, run.id, profile.version)
+                serialized_options.append(opt_dict)
             proposal = Proposal.objects.create(
                 run=run,
                 user=user,
@@ -1598,6 +1641,8 @@ def execute_decision(
                 if not verify_mutation_draft(
                     signature,
                     operations,
+                    proposal.user_id,
+                    proposal.id,
                     proposal.run_id,
                     proposal.state_version,
                 ):
@@ -1747,7 +1792,26 @@ def execute_decision(
                     "Proposal purchase date is in the past. Recalculate before approving.",
                 )
             else:
+                from core.agent_tools import verify_signed_option_id
+
                 deferred_ids = [str(gid) for gid in selected.get("deferred_goal_ids", [])]
+                expected_engine_id = engine.compute_option_id(
+                    action_type,  # type: ignore[arg-type]
+                    purchase_amount_rp,
+                    purchase_date,
+                    tuple(deferred_ids),
+                )
+                if not verify_signed_option_id(
+                    str(payload.option_id),
+                    expected_engine_id,
+                    proposal.run_id,
+                    proposal.state_version,
+                ):
+                    raise ApiError(
+                        422,
+                        "INVALID_OPTION_SIGNATURE",
+                        "Selected option signature verification failed.",
+                    )
                 horizon_days = int(selected.get("projection", {}).get("horizon_days", DEFAULT_HORIZON_DAYS))
                 if horizon_days not in engine.ALLOWED_HORIZONS:
                     horizon_days = DEFAULT_HORIZON_DAYS

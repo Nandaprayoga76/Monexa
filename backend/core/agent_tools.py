@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import transaction
@@ -599,13 +599,15 @@ def verify_signed_option_id(
 
 def sign_mutation_draft(
     operations: list[dict[str, Any]],
+    user_id: UUID,
+    proposal_id: UUID,
     run_id: UUID,
     state_version: int,
 ) -> str:
-    """Hasilkan tanda tangan HMAC-SHA256 atas payload kanonis daftar operasi draf mutasi."""
+    """Hasilkan tanda tangan HMAC-SHA256 atas payload kanonis draf terikat user, proposal, run, dan versi."""
     secret = settings.SECRET_KEY.encode("utf-8")
     canonical = json.dumps(operations, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    message = f"draft|{run_id}|{state_version}|{canonical}".encode("utf-8")
+    message = f"draft|{user_id}|{proposal_id}|{run_id}|{state_version}|{canonical}".encode("utf-8")
     sig = hmac.new(secret, message, hashlib.sha256).hexdigest()[:32]
     return f"{SIGNED_DRAFT_PREFIX}{sig}"
 
@@ -613,12 +615,14 @@ def sign_mutation_draft(
 def verify_mutation_draft(
     signature: str,
     operations: list[dict[str, Any]],
+    user_id: UUID,
+    proposal_id: UUID,
     run_id: UUID,
     state_version: int,
 ) -> bool:
     if not isinstance(signature, str):
         return False
-    expected = sign_mutation_draft(operations, run_id, state_version)
+    expected = sign_mutation_draft(operations, user_id, proposal_id, run_id, state_version)
     return hmac.compare_digest(signature, expected)
 
 
@@ -906,13 +910,13 @@ class AgentToolRuntime:
         total_expense_rp = int(qs.filter(tx_type="expense").aggregate(total=Sum("amount_rp"))["total"] or 0)
 
         rows_qs = qs.order_by("-tx_date", "-tx_time", "-created_at")[:MAX_LEDGER_ROWS]
-        # Allowlist ketat: title disamarkan, kolom note tidak pernah dikirim ke LLM.
+        # Allowlist ketat: title dan category disamarkan, kolom note tidak pernah dikirim ke LLM.
         rows = [
             {
                 "transaction_id": str(tx.id),
                 "tx_type": tx.tx_type,
                 "title": self._scrub_title(tx.title),
-                "category": tx.category,
+                "category": self._scrub_title(tx.category),
                 "amount_rp": tx.amount_rp,
                 "tx_date": tx.tx_date.isoformat(),
                 "tx_time": tx.tx_time.strftime("%H:%M"),
@@ -929,7 +933,7 @@ class AgentToolRuntime:
                 .order_by("-total_rp", "category")[:MAX_TOP_CATEGORIES]
             )
             top_categories = [
-                {"category": str(row["category"]), "total_rp": int(row["total_rp"] or 0)}
+                {"category": self._scrub_title(str(row["category"])), "total_rp": int(row["total_rp"] or 0)}
                 for row in top_rows
             ]
             penalties = _load_rejection_penalties(self._user, use_history=True)
@@ -1059,9 +1063,13 @@ class AgentToolRuntime:
         )
         self.latest_feasibility = feasibility
         payload = feasibility.to_dict()
-        # Pastikan seluruh judul target yang keluar ke LLM selalu tersamarkan.
+        # Pastikan seluruh judul target dan nama kategori yang keluar ke LLM selalu tersamarkan.
+        for cat_item in payload.get("top_discretionary_categories", []):
+            cat_item["category"] = self._scrub_title(str(cat_item.get("category", "")))
         for item in payload.get("items", []):
             item["title"] = self._scrub_title(str(item.get("title", "")))
+            if item.get("top_cut_category"):
+                item["top_cut_category"] = self._scrub_title(str(item["top_cut_category"]))
 
         summary = (
             f"Evaluated feasibility for {len(feasibility.items)} goal(s) "
@@ -1095,7 +1103,8 @@ class AgentToolRuntime:
             purchase=purchase,
             goals=_to_engine_goals(goals),
         )
-        self.latest_purchase = (amount_rp, purchase_date, horizon_days)
+        if amount_rp > 0:
+            self.latest_purchase = (amount_rp, purchase_date, horizon_days)
         cons = baseline.scenarios["conservative"]
         summary = (
             f"Conservative shortfall {_format_rp(cons.max_shortfall_rp)} "
@@ -1154,8 +1163,11 @@ class AgentToolRuntime:
                 goals=engine_goals,
             )
 
-        self.latest_purchase = (amount_rp, purchase_date, horizon_days)
+        if amount_rp > 0:
+            self.latest_purchase = (amount_rp, purchase_date, horizon_days)
         self.latest_resolution = resolution
+        # Bersihkan cache opsi dari pemanggilan sebelumnya agar auto-lock tidak mencampur >3 opsi.
+        self.verified_options_by_id.clear()
         compact_options: list[dict[str, Any]] = []
         for opt in resolution.options:
             signed_id = sign_option_id(opt.option_id, self._run_id, self._state_version)
@@ -1284,7 +1296,7 @@ class AgentToolRuntime:
                 if params.get("note") is not None
                 else ""
             )
-            effective_title = (title or note or category)[:MAX_TITLE_CHARS]
+            effective_title = (title or category or "Transaksi")[:MAX_TITLE_CHARS]
             dedup_hash = _compute_dedup_hash(
                 self._user.id, tx_type, amount_rp, category, tx_date, effective_title, note
             )
@@ -1352,6 +1364,14 @@ class AgentToolRuntime:
                 updated_any = True
             if not updated_any:
                 raise ToolGuardError("INVALID_ARGUMENT", "update_transaction requires at least one field to update.")
+
+            if tx.goal_id is not None and new_type == "expense" and new_amount != tx.amount_rp:
+                linked_goal = SavingsGoal.objects.filter(id=tx.goal_id, user=self._user).first()
+                if linked_goal is not None and linked_goal.saved_rp - tx.amount_rp + new_amount > linked_goal.target_rp:
+                    raise ToolGuardError(
+                        "INVALID_ARGUMENT",
+                        "Updated amount would exceed savings goal target_rp.",
+                    )
 
             old_signed = tx.amount_rp if tx.tx_type == "income" else -tx.amount_rp
             new_signed = new_amount if new_type == "income" else -new_amount
@@ -1462,6 +1482,19 @@ class AgentToolRuntime:
                 if params.get("occurrence_date") is not None
                 else ev.due_date
             )
+            eng_ev = engine.AgendaEvent(
+                id=str(ev.id),
+                kind=ev.kind,
+                amount_rp=ev.amount_rp,
+                due_date=ev.due_date,
+                priority=ev.priority,
+                repeat_rule=engine.parse_repeat_rule(ev.repeat_rule),
+            )
+            if not engine.is_scheduled_occurrence(eng_ev, occ_date):
+                raise ToolGuardError(
+                    "INVALID_ARGUMENT",
+                    f"occurrence_date {occ_date.isoformat()} does not match this agenda event's schedule.",
+                )
             occ_key = (str(ev.id), occ_date.isoformat())
             if occ_key in staged_realizations or AgendaOccurrenceRealization.objects.filter(
                 agenda_event=ev, occurrence_date=occ_date
@@ -1738,13 +1771,26 @@ class AgentToolRuntime:
             )
             draft_operations.append(validated)
 
-        signature = sign_mutation_draft(draft_operations, self._run_id, self._state_version)
+        if (
+            self.created_proposal is not None
+            and self.created_proposal.proposal_type == "mutation_draft"
+        ):
+            target_proposal_id = self.created_proposal.id
+        else:
+            target_proposal_id = uuid4()
+        signature = sign_mutation_draft(
+            draft_operations,
+            self._user.id,
+            target_proposal_id,
+            self._run_id,
+            self._state_version,
+        )
         draft_payload: dict[str, Any] = {
             "signature": signature,
             "rationale_summary": clean_rationale,
             "operations": draft_operations,
         }
-        proposal = self.persist_mutation_draft(draft_payload)
+        proposal = self.persist_mutation_draft(draft_payload, proposal_id=target_proposal_id)
 
         total_delta_rp = sum(int(op["balance_delta_rp"]) for op in draft_operations)
         has_dup = any(bool(op["duplicate_warning"]) for op in draft_operations)
@@ -1808,7 +1854,12 @@ class AgentToolRuntime:
             self.created_proposal = proposal
             return proposal
 
-    def persist_mutation_draft(self, draft_payload: dict[str, Any]) -> Proposal:
+    def persist_mutation_draft(
+        self,
+        draft_payload: dict[str, Any],
+        *,
+        proposal_id: UUID | None = None,
+    ) -> Proposal:
         """Simpan draf mutasi bertanda tangan HMAC tanpa mengeksekusi perubahan finansial apa pun."""
         with transaction.atomic():
             profile = _lock_profile(self._user)
@@ -1826,15 +1877,18 @@ class AgentToolRuntime:
                     update_fields=["draft_payload_json", "options_json", "expires_at"]
                 )
                 return self.created_proposal
-            proposal = Proposal.objects.create(
-                run_id=self._run_id,
-                user=self._user,
-                state_version=self._state_version,
-                proposal_type="mutation_draft",
-                options_json=[],
-                draft_payload_json=draft_payload,
-                status="pending",
-                expires_at=expires_at,
-            )
+            create_kwargs: dict[str, Any] = {
+                "run_id": self._run_id,
+                "user": self._user,
+                "state_version": self._state_version,
+                "proposal_type": "mutation_draft",
+                "options_json": [],
+                "draft_payload_json": draft_payload,
+                "status": "pending",
+                "expires_at": expires_at,
+            }
+            if proposal_id is not None:
+                create_kwargs["id"] = proposal_id
+            proposal = Proposal.objects.create(**create_kwargs)
             self.created_proposal = proposal
             return proposal

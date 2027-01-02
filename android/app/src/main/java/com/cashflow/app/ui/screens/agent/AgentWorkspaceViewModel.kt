@@ -60,7 +60,14 @@ class AgentWorkspaceViewModel(
 
     private var pollingJob: Job? = null
     private var lastSubmittedDraft: ConsentDraft? = null
-    private var activeDraftIdempotencyKey: Pair<String, String>? = null
+    private val decisionIdempotencyKeys = mutableMapOf<Pair<String, String>, String>()
+
+    private fun getOrCreateDecisionKey(proposalId: String, actionKey: String): String =
+        decisionIdempotencyKeys.getOrPut(proposalId to actionKey) { UUID.randomUUID().toString() }
+
+    private fun clearDecisionKeysForProposal(proposalId: String) {
+        decisionIdempotencyKeys.keys.removeAll { it.first == proposalId }
+    }
 
     fun onComposerTextChange(value: String) {
         _uiState.update { it.copy(composerText = value) }
@@ -148,7 +155,7 @@ class AgentWorkspaceViewModel(
     fun startNewThread() {
         pollingJob?.cancel()
         lastSubmittedDraft = null
-        activeDraftIdempotencyKey = null
+        decisionIdempotencyKeys.clear()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingThread = true) }
             cashflowRepository.createNewThread()
@@ -322,7 +329,7 @@ class AgentWorkspaceViewModel(
         val expectedVersion = liveState.version
         val threadId = _uiState.value.activeThreadId ?: liveState.activeThreadId
         lastSubmittedDraft = draft
-        activeDraftIdempotencyKey = null
+        decisionIdempotencyKeys.clear()
         pollingJob?.cancel()
 
         _uiState.update {
@@ -622,14 +629,14 @@ class AgentWorkspaceViewModel(
         val proposalId = state.activeProposalId ?: return
         val proposalVersion = state.activeProposalVersion ?: return
         if (state.isStaleOrExpired || state.isSubmittingDecision) return
-        // Buat satu Idempotency-Key stabil per modal konfirmasi untuk ketukan ganda/retry.
+        // Gunakan satu Idempotency-Key stabil per (proposalId, opsi) agar retry jaringan tidak merotasi UUID.
         _uiState.update {
             it.copy(
                 pendingApproval = PendingApprovalConfirmation(
                     proposalId = proposalId,
                     proposalVersion = proposalVersion,
                     option = option,
-                    idempotencyKey = UUID.randomUUID().toString()
+                    idempotencyKey = getOrCreateDecisionKey(proposalId, "approve:${option.optionId}")
                 )
             )
         }
@@ -659,6 +666,7 @@ class AgentWorkspaceViewModel(
             )
             result
                 .onSuccess { res ->
+                    clearDecisionKeysForProposal(approval.proposalId)
                     val message = if (res.capRp != null) {
                         "Batas belanja ${RupiahFormatter.format(res.capRp)} disimpan. Saldo aktual tetap ${RupiahFormatter.format(res.actualBalanceRp)}."
                     } else {
@@ -683,7 +691,7 @@ class AgentWorkspaceViewModel(
                 }
                 .onFailure { error ->
                     val parsed = parseApiError(error)
-                    handleDecisionFailure(parsed)
+                    handleDecisionFailure(parsed, approval.proposalId)
                 }
         }
     }
@@ -695,12 +703,7 @@ class AgentWorkspaceViewModel(
         if (state.activeProposalType != "mutation_draft" || state.isStaleOrExpired || state.isSubmittingDecision) {
             return
         }
-        val idempotencyKey = activeDraftIdempotencyKey
-            ?.takeIf { it.first == proposalId }
-            ?.second
-            ?: UUID.randomUUID().toString().also { generated ->
-                activeDraftIdempotencyKey = proposalId to generated
-            }
+        val idempotencyKey = getOrCreateDecisionKey(proposalId, "approve:draft")
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingDecision = true) }
@@ -716,7 +719,7 @@ class AgentWorkspaceViewModel(
             )
             result
                 .onSuccess { res ->
-                    activeDraftIdempotencyKey = null
+                    clearDecisionKeysForProposal(proposalId)
                     val count = res.appliedOperationsCount.coerceAtLeast(1)
                     val message = "$count perubahan disimpan. Saldo aktual: ${RupiahFormatter.format(res.actualBalanceRp)}."
                     _uiState.update {
@@ -736,7 +739,7 @@ class AgentWorkspaceViewModel(
                     loadActiveThread(preserveActiveRun = false)
                 }
                 .onFailure { error ->
-                    handleDecisionFailure(parseApiError(error))
+                    handleDecisionFailure(parseApiError(error), proposalId)
                 }
         }
     }
@@ -748,6 +751,8 @@ class AgentWorkspaceViewModel(
         if (state.isSubmittingDecision) return
         val isDraft = state.activeProposalType == "mutation_draft"
 
+        val idempotencyKey = getOrCreateDecisionKey(proposalId, "reject")
+
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingDecision = true) }
             val result = cashflowRepository.submitDecision(
@@ -758,11 +763,11 @@ class AgentWorkspaceViewModel(
                     optionId = if (isDraft) null else state.selectedOptionId,
                     decision = "reject"
                 ),
-                idempotencyKey = UUID.randomUUID().toString()
+                idempotencyKey = idempotencyKey
             )
             result
                 .onSuccess {
-                    activeDraftIdempotencyKey = null
+                    clearDecisionKeysForProposal(proposalId)
                     _uiState.update {
                         it.copy(
                             isSubmittingDecision = false,
@@ -779,15 +784,7 @@ class AgentWorkspaceViewModel(
                     loadActiveThread(preserveActiveRun = false)
                 }
                 .onFailure { error ->
-                    val parsed = parseApiError(error)
-                    _uiState.update {
-                        it.copy(
-                            isSubmittingDecision = false,
-                            isStaleOrExpired = parsed.code in setOf("STALE_VERSION", "PROPOSAL_EXPIRED"),
-                            feedbackMessage = parsed.detail ?: "Gagal mencatat penolakan.",
-                            isErrorFeedback = true
-                        )
-                    }
+                    handleDecisionFailure(parseApiError(error), proposalId)
                 }
         }
     }
@@ -807,6 +804,7 @@ class AgentWorkspaceViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingDecision = true, showCounterSheet = false) }
             if (proposalId != null && proposalVersion != null && state.activeProposalStatus == "pending") {
+                val rejectKey = getOrCreateDecisionKey(proposalId, "reject")
                 val rejectResult = cashflowRepository.submitDecision(
                     request = DecisionRequestDto(
                         proposalId = proposalId,
@@ -815,8 +813,11 @@ class AgentWorkspaceViewModel(
                         optionId = state.selectedOptionId,
                         decision = "reject"
                     ),
-                    idempotencyKey = UUID.randomUUID().toString()
+                    idempotencyKey = rejectKey
                 )
+                rejectResult.onSuccess {
+                    clearDecisionKeysForProposal(proposalId)
+                }
                 rejectResult.onFailure { error ->
                     val parsed = parseApiError(error)
                     when {
@@ -826,6 +827,7 @@ class AgentWorkspaceViewModel(
                             return@launch
                         }
                         parsed.code in setOf("STALE_VERSION", "PROPOSAL_EXPIRED", "PROPOSAL_ALREADY_DECIDED") -> {
+                            clearDecisionKeysForProposal(proposalId)
                             _uiState.update {
                                 it.copy(
                                     isSubmittingDecision = false,
@@ -871,39 +873,75 @@ class AgentWorkspaceViewModel(
     }
 
     fun recalculateAfterStale(liveState: StateDto? = null) {
-        val baseDraft = lastSubmittedDraft ?: return
-        onStateChanged(_uiState.value.horizonDays)
-        _uiState.update {
-            it.copy(
-                isStaleOrExpired = false,
-                activeProposalId = null,
-                activeDraftPayload = null,
-                options = emptyList()
+        val state = _uiState.value
+        val baseDraft = lastSubmittedDraft ?: run {
+            val today = liveState?.today?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                ?: DateFormatter.todayJakarta()
+            val prompt = state.lastUserQuestion.ifBlank { DEFAULT_RECOVERY_PROMPT }
+            val parsed = AgentPromptParser.parsePrompt(prompt, today, state.horizonDays)
+            ConsentDraft(
+                goalText = prompt,
+                horizonDays = parsed.horizonDays,
+                purchaseAmountRp = parsed.amountRp,
+                purchaseDate = parsed.amountRp?.let { DateFormatter.toApiDate(parsed.purchaseDate) }
             )
         }
         val nextDraft = baseDraft.copy(parentRunId = null)
-        if (liveState != null) {
-            dispatchOrRequestConsent(nextDraft, liveState)
-        } else {
-            _uiState.update { it.copy(pendingConsentDraft = nextDraft) }
+        _uiState.update {
+            it.copy(
+                isRunning = true,
+                isStaleOrExpired = false,
+                activeProposalId = null,
+                activeDraftPayload = null,
+                options = emptyList(),
+                selectedOptionId = null
+            )
+        }
+        // Ambil state terbaru lebih dulu agar versi tidak memicu loop 409 STALE_VERSION.
+        viewModelScope.launch {
+            cashflowRepository.fetchState(horizonDays = baseDraft.horizonDays)
+                .onSuccess { freshState ->
+                    onStateChanged(baseDraft.horizonDays)
+                    _uiState.update { it.copy(isRunning = false) }
+                    dispatchOrRequestConsent(nextDraft, freshState)
+                }
+                .onFailure { error ->
+                    val parsed = parseApiError(error)
+                    if (parsed.statusCode == 401) {
+                        _uiState.update { it.copy(isRunning = false) }
+                        onUnauthorized()
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isRunning = false,
+                                isStaleOrExpired = true,
+                                feedbackMessage = parsed.detail ?: STATE_NOT_LOADED_TEXT,
+                                isErrorFeedback = true
+                            )
+                        }
+                    }
+                }
         }
     }
 
     fun resetOnAccountReset() {
         pollingJob?.cancel()
         lastSubmittedDraft = null
-        activeDraftIdempotencyKey = null
+        decisionIdempotencyKeys.clear()
         _uiState.value = AgentWorkspaceUiState()
     }
 
-    private fun handleDecisionFailure(parsed: com.cashflow.app.core.model.ParsedApiError) {
+    private fun handleDecisionFailure(
+        parsed: com.cashflow.app.core.model.ParsedApiError,
+        proposalId: String
+    ) {
         when {
             parsed.statusCode == 401 -> {
                 _uiState.update { it.copy(isSubmittingDecision = false, pendingApproval = null) }
                 onUnauthorized()
             }
             parsed.code in setOf("STALE_VERSION", "PROPOSAL_EXPIRED", "PROPOSAL_ALREADY_DECIDED") -> {
-                activeDraftIdempotencyKey = null
+                clearDecisionKeysForProposal(proposalId)
                 _uiState.update {
                     it.copy(
                         isSubmittingDecision = false,
@@ -916,10 +954,10 @@ class AgentWorkspaceViewModel(
                 onStateChanged(_uiState.value.horizonDays)
             }
             else -> {
+                // Pertahankan pendingApproval & Idempotency-Key saat error jaringan agar retry me-replay key yang sama.
                 _uiState.update {
                     it.copy(
                         isSubmittingDecision = false,
-                        pendingApproval = null,
                         feedbackMessage = parsed.detail ?: "Gagal menyimpan keputusan.",
                         isErrorFeedback = true
                     )
@@ -970,6 +1008,11 @@ class AgentWorkspaceViewModel(
             null
         }
         val parsedChart = parseDigitalTwinChart(latest.chartJson)
+        val cons = parsedChart?.conservative
+        val hasNoSafe = latest.status == "completed" &&
+            proposal == null &&
+            cons != null &&
+            !cons.isSafe
         return base.copy(
             lastUserQuestion = latest.goalText,
             assistantMessage = latest.assistantMessage.ifBlank { null },
@@ -987,6 +1030,8 @@ class AgentWorkspaceViewModel(
             activeDraftPayload = parsedDraft,
             options = parsedOptions,
             selectedOptionId = parsedOptions.firstOrNull()?.optionId,
+            noSafeBreachDate = if (hasNoSafe) cons?.firstBreachDate else null,
+            noSafeShortfallRp = if (hasNoSafe) (cons?.maxShortfallRp ?: 0L) else 0L,
             isStaleOrExpired = isStale
         )
     }

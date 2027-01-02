@@ -440,10 +440,124 @@ class RepeatRuleAndSavingsGoalTests(unittest.TestCase):
             horizon_days=14,
         )
         cons = twin.scenarios["conservative"]
-        self.assertEqual(cons.points[0].outflow_rp, 50_000)  # overdue_active sisa 50rb
-        self.assertEqual(cons.points[1].outflow_rp, 0)  # done + deferred dilewati
+        # overdue_active (50rb) + overdue_deferred (geser ke H = 80rb) -> 130rb di hari H.
+        self.assertEqual(cons.points[0].outflow_rp, 130_000)
+        self.assertEqual(cons.points[1].outflow_rp, 0)  # done + deferred digeser ke H+10
         self.assertEqual(cons.points[2].outflow_rp, 200_000)  # laptop sisa 200rb
-        self.assertEqual(cons.min_balance_rp, 250_000)
+        self.assertEqual(cons.points[10].outflow_rp, 200_000)  # deferred muncul di H+10
+        self.assertEqual(cons.min_balance_rp, -30_000)
+
+    def test_qa_engine_regressions(self) -> None:
+        from engine import evaluate_goal_feasibility, has_overdue_unpaid_occurrence, is_scheduled_occurrence
+
+        # #4: evaluate_goal_feasibility tidak boleh OverflowError saat surplus harian sangat kecil.
+        huge_goal = SavingsGoal(
+            id="huge",
+            target_rp=(1 << 62),
+            saved_rp=0,
+            due_date=H + timedelta(days=30),
+            priority=3,
+        )
+        tiny_surplus_tx = Transaction(tx_type="income", amount_rp=14, tx_date=H, category="honor")
+        feas = evaluate_goal_feasibility(
+            goals=[huge_goal],
+            transactions=[tiny_surplus_tx],
+            events=[],
+            today=H,
+            lookback_days=14,
+        )
+        self.assertIsNone(feas.items[0].projected_completion_date)
+
+        # #5: tagihan daily > 500 hari lalu tetap diproyeksikan dalam horizon 14/30 hari.
+        old_daily = AgendaEvent(
+            id="old-daily",
+            kind="bill",
+            amount_rp=10_000,
+            due_date=H - timedelta(days=700),
+            priority=3,
+            repeat_rule=RepeatRule(preset="daily"),
+        )
+        daily_occs = expand_agenda_occurrences(
+            old_daily,
+            range_start=H,
+            range_end=H + timedelta(days=13),
+            include_overdue=True,
+        )
+        # 1 tunggakan terbaru (H-1) + 14 kemunculan dalam horizon.
+        self.assertEqual(len(daily_occs), 15)
+        self.assertEqual(daily_occs[0].due_date, H - timedelta(days=1))
+        self.assertEqual(daily_occs[1].due_date, H)
+        self.assertEqual(daily_occs[-1].due_date, H + timedelta(days=13))
+
+        # #7a: tagihan monthly+ membawa seluruh tunggakan belum lunas; weekly/daily maks 1.
+        unpaid_monthly = AgendaEvent(
+            id="monthly-overdue",
+            kind="bill",
+            amount_rp=100_000,
+            due_date=date(2026, 9, 10),
+            priority=5,
+            repeat_rule=RepeatRule(preset="monthly"),
+        )
+        monthly_occs = expand_agenda_occurrences(
+            unpaid_monthly,
+            range_start=date(2026, 12, 15),
+            range_end=date(2027, 1, 15),
+            realized_dates=(date(2026, 10, 10),),
+            include_overdue=True,
+        )
+        overdue_dates = [o.due_date for o in monthly_occs if o.due_date < date(2026, 12, 15)]
+        self.assertEqual(overdue_dates, [date(2026, 9, 10), date(2026, 11, 10), date(2026, 12, 10)])
+
+        # #6: validasi occurrence_date terhadap jadwal pengulangan.
+        self.assertTrue(is_scheduled_occurrence(unpaid_monthly, date(2026, 12, 10)))
+        self.assertFalse(is_scheduled_occurrence(unpaid_monthly, date(2026, 12, 11)))
+
+        # #7c: deteksi tunggakan income_uncertain berulang selain due_date awal.
+        recurring_income = AgendaEvent(
+            id="inc-rec",
+            kind="income_uncertain",
+            amount_rp=300_000,
+            due_date=date(2026, 11, 10),
+            priority=2,
+            repeat_rule=RepeatRule(preset="monthly"),
+            realized_dates=(date(2026, 11, 10),),
+        )
+        self.assertTrue(has_overdue_unpaid_occurrence(recurring_income, date(2026, 12, 15)))
+        self.assertFalse(
+            has_overdue_unpaid_occurrence(
+                recurring_income,
+                date(2026, 12, 15),
+                realized_dates=(date(2026, 12, 10),),
+            )
+        )
+
+        # #7b: target deferred_until=H+14 tetap muncul di horizon 30/60/90 hari.
+        deferred_goal = SavingsGoal(
+            id="def30",
+            target_rp=150_000,
+            saved_rp=0,
+            due_date=H + timedelta(days=2),
+            priority=2,
+            deferred_until=H + timedelta(days=14),
+        )
+        twin_14 = project_digital_twin(
+            actual_balance_rp=500_000,
+            reserve_rp=100_000,
+            events=[],
+            goals=[deferred_goal],
+            today=H,
+            horizon_days=14,
+        )
+        twin_30 = project_digital_twin(
+            actual_balance_rp=500_000,
+            reserve_rp=100_000,
+            events=[],
+            goals=[deferred_goal],
+            today=H,
+            horizon_days=30,
+        )
+        self.assertEqual(sum(p.outflow_rp for p in twin_14.scenarios["conservative"].points), 0)
+        self.assertEqual(twin_30.scenarios["conservative"].points[14].outflow_rp, 150_000)
 
     def test_baseline_deficit_recovery_with_savings_goals(self) -> None:
         events = [AgendaEvent(id="rent", kind="bill", amount_rp=300_000, due_date=H + timedelta(days=1), priority=5)]

@@ -106,6 +106,20 @@ class NotesSummaryTest {
         assertEquals(0L, cashflow.netCashflowRp)
     }
 
+    @Test
+    fun searchQueryFiltersCategoryTotalsAndTotal() {
+        val summary = computeNotesSummary(
+            allForDate = mixedRows,
+            typeFilter = TxTypeFilter.ALL,
+            categoryFilter = null,
+            searchQuery = "ojek"
+        )
+
+        assertEquals(1, summary.filteredList.size)
+        assertEquals(25_000L, summary.totalRp)
+        assertEquals(listOf(PreviewCategory.TRANSPORT), summary.categoryTotals.map { it.key })
+    }
+
     private fun row(
         id: String,
         title: String,

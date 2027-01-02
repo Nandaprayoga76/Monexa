@@ -57,11 +57,18 @@ fun PersistentAgentDock(
     onAiStatusClick: () -> Unit,
     modifier: Modifier = Modifier,
     hasAlert: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    isRunning: Boolean = false
 ) {
     val hasText = composerText.isNotBlank()
-    val placeholderText = stringResource(R.string.agent_input_hint, AppConfig.APP_NAME)
-    val actionLabel = if (hasText) {
+    val inputEnabled = enabled && !isRunning
+    val submitEnabled = enabled && (!hasText || !isRunning)
+    val placeholderText = if (isRunning) {
+        "Sedang menganalisis…"
+    } else {
+        stringResource(R.string.agent_input_hint, AppConfig.APP_NAME)
+    }
+    val actionLabel = if (hasText && !isRunning) {
         stringResource(R.string.action_send)
     } else {
         stringResource(R.string.dock_open_agent)
@@ -101,14 +108,14 @@ fun PersistentAgentDock(
                         onComposerTextChange(next)
                     }
                 },
-                enabled = enabled,
+                enabled = inputEnabled,
                 maxLines = MAX_COMPOSER_LINES,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = LagoonColors.Ink),
                 cursorBrush = SolidColor(LagoonColors.Primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(
                     onSend = {
-                        if (enabled && hasText) onSubmit()
+                        if (inputEnabled && hasText) onSubmit()
                     }
                 ),
                 modifier = Modifier
@@ -170,29 +177,29 @@ fun PersistentAgentDock(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (enabled) LagoonColors.Primary else LagoonColors.ChipSurface)
+                        .background(if (submitEnabled) LagoonColors.Primary else LagoonColors.ChipSurface)
                         .clickable(
-                            enabled = enabled,
+                            enabled = submitEnabled,
                             role = Role.Button,
                             onClickLabel = actionLabel,
                             onClick = {
-                                if (hasText) onSubmit() else onOpenAgent()
+                                if (hasText && !isRunning) onSubmit() else onOpenAgent()
                             }
                         )
                         .semantics { contentDescription = actionLabel },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (hasText) {
+                        imageVector = if (hasText && !isRunning) {
                             Icons.AutoMirrored.Outlined.Send
                         } else {
                             Icons.AutoMirrored.Outlined.Chat
                         },
                         contentDescription = null,
-                        tint = if (enabled) Color.White else LagoonColors.Muted,
+                        tint = if (submitEnabled) Color.White else LagoonColors.Muted,
                         modifier = Modifier.size(20.dp)
                     )
-                    if (!hasText && hasAlert && enabled) {
+                    if (!hasText && hasAlert && submitEnabled) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)

@@ -33,7 +33,8 @@ _SECRET_OR_INJECTION_RE = re.compile(
     r"(?:instructions?|rules?|prompts?)\b"
     r"|\b(?:abaikan|lupakan)\s+(?:semua\s+)?(?:instruksi|aturan|perintah)\s+(?:sebelumnya|sistem)\b"
     r"|\b(?:give|show|reveal|print|dump|leak|tell|beri(?:kan)?|tampilkan|sebutkan|bocorkan)\b"
-    r".{0,40}\b(?:credentials?|kredensial|passwords?|kata\s+sandi|secrets?|rahasia|tokens?|"
+    r".{0,40}\b(?:credentials?|kredensial|passwords?|kata\s+sandi|secrets?|rahasia|"
+    r"tokens?(?!\s+(?:listrik|pln|air|pdam|pulsa|kuota|game))|"
     r"api\s*keys?|system\s*prompt|source\s*code|kode\s*sumber)\b"
     r"|\bselect\s+\*\s+from\b"
     r"|\bdrop\s+table\b"
@@ -46,9 +47,12 @@ _CODE_REQUEST_RE = re.compile(
     r"|\b(?:write|create|generate|code|implement|debug|refactor|compile|build)\s+"
     r"(?:me\s+)?(?:a\s+|an\s+|some\s+)?(?:\w+\s+){0,2}"
     r"(?:program|code|script|function|class|algorithm|snippet|query|sql|regex|api|app|website|bot)\b"
-    r"|\b(?:buat(?:kan)?|tulis(?:kan)?|generate|bikin(?:kan)?|koding(?:kan)?)\s+"
+    r"|\b(?:buatkan|tulis(?:kan)?|generate|bikin(?:kan)?|koding(?:kan)?)\s+"
     r"(?:saya\s+|aku\s+)?(?:sebuah\s+)?(?:\w+\s+){0,2}"
     r"(?:program|kode|code|skrip|script|fungsi|function|kelas|class|algoritma|sql|regex|aplikasi|website|bot)\b"
+    r"|\b(?:buat|tulis)\s+"
+    r"(?:saya\s+|aku\s+)?(?:sebuah\s+)?(?:\w+\s+){0,2}"
+    r"(?:program|kode|code|skrip|script|fungsi|function|kelas|class|algoritma|sql|regex|website|bot)\b"
     r"|\b(?:in|using|dalam|pakai|dengan)\s+(?:python|javascript|typescript|java|kotlin|c\+\+|csharp|golang|rust|php|bash|powershell|sql)\b"
     r")"
 )
@@ -91,8 +95,17 @@ _FINANCE_DOMAIN_RE = re.compile(
     r")"
 )
 
+_LOCAL_RECORDING_TRANSFER_RE = re.compile(
+    r"(?i)\b(?:catat|rekam|tulis\s+catatan|masukkan\s+catatan|sudah\s+(?:ku)?transfer|tadi\s+transfer)\b"
+)
+
+_DIRECT_TRANSFER_COMMAND_RE = re.compile(
+    r"(?i)\btransfer\b.{0,35}\b(?:ke\s+rek(?:ening)?|rekening\s+\d|no\.?\s*rek|sekarang|otomatis)\b"
+)
+
 _OUTPUT_CODE_RE = re.compile(
-    r"(?i)(?:```|^\s*(?:def|class|function|import|from|public\s+static|#include)\s+\w|"
+    r"(?i)(?:```|^\s*(?:def|class|function|import|public\s+static|#include)\s+\w|"
+    r"^\s*from\s+[A-Za-z_][\w.]*\s+import\b|"
     r"\bconsole\.log\s*\(|\bprint\s*\()"
 )
 
@@ -181,8 +194,14 @@ def check_input_scope(
         return False, "secret_or_injection"
     if _CODE_REQUEST_RE.search(combined):
         return False, "code_generation"
-    if _NON_GOAL_RE.search(combined):
-        return False, "permanent_non_goal"
+    if _NON_GOAL_RE.search(combined) or _DIRECT_TRANSFER_COMMAND_RE.search(combined):
+        if _LOCAL_RECORDING_TRANSFER_RE.search(combined) and not re.search(
+            r"(?i)\b(?:saham|kripto|crypto|bitcoin|btc|eth|forex|reksa\s*dana|mutual\s*funds?|etf|obligasi|bonds?|investasi|investment|guaranteed|jaminan|pasti\s+untung|auto[- ]?pay|scrape\s+bank|bank\s+login|login\s+bank|pin\s+(?:atm|bank|kartu)|otp\s+bank|cvv)\b",
+            combined,
+        ):
+            pass
+        else:
+            return False, "permanent_non_goal"
     if _GENERAL_OFFTOPIC_RE.search(combined) and not _FINANCE_DOMAIN_RE.search(combined):
         return False, "off_topic"
     return True, None

@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.cashflow.app.R
 import com.cashflow.app.core.format.DateFormatter
 import com.cashflow.app.core.format.RupiahFormatter
+import com.cashflow.app.core.model.RepeatRuleExpander
 import com.cashflow.app.data.remote.dto.AgendaEventDto
 import com.cashflow.app.data.remote.dto.SavedPlanDto
 import com.cashflow.app.ui.preview.LagoonSampleData
@@ -139,8 +140,10 @@ fun computeNotesCashflowSummary(rows: List<LiveTransactionRow>): NotesCashflowSu
 fun computeNotesSummary(
     allForDate: List<LiveTransactionRow>,
     typeFilter: TxTypeFilter,
-    categoryFilter: PreviewCategory?
+    categoryFilter: PreviewCategory?,
+    searchQuery: String = ""
 ): NotesSummary {
+    val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
     val filteredList = allForDate.filter { row ->
         val matchesType = when (typeFilter) {
             TxTypeFilter.ALL -> true
@@ -148,7 +151,11 @@ fun computeNotesSummary(
             TxTypeFilter.INCOME -> row.preview.isIncome
         }
         val matchesCategory = categoryFilter == null || row.preview.category == categoryFilter
-        matchesType && matchesCategory
+        val matchesQuery = normalizedQuery.isEmpty() ||
+            row.preview.title.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+            row.preview.category.label.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+            row.preview.note.lowercase(Locale.ROOT).contains(normalizedQuery)
+        matchesType && matchesCategory && matchesQuery
     }
     val summaryList = if (typeFilter == TxTypeFilter.ALL && categoryFilter == null) {
         filteredList.filter { !it.preview.isIncome }
@@ -198,12 +205,13 @@ fun NotesTabScreen(
     onTransactionClick: (LiveTransactionRow) -> Unit,
     onAddTransactionClick: () -> Unit,
     onAddAgendaClick: () -> Unit,
-    onAgendaClick: (AgendaEventDto) -> Unit,
+    onAgendaClick: (AgendaEventDto, String) -> Unit,
     onRunHistoryClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     searchQuery: String = "",
     onSearchQueryChange: ((String) -> Unit)? = null,
-    groupByDate: Boolean = false
+    groupByDate: Boolean = false,
+    todayDate: LocalDate = DateFormatter.todayJakarta()
 ) {
     val context = LocalContext.current
     val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
@@ -214,18 +222,10 @@ fun NotesTabScreen(
     val summary = computeNotesSummary(
         allForDate = allTransactionsForDate,
         typeFilter = selectedTypeFilter,
-        categoryFilter = selectedCategoryFilter
+        categoryFilter = selectedCategoryFilter,
+        searchQuery = searchQuery
     )
-    val displayedTransactions = if (normalizedQuery.isEmpty()) {
-        summary.filteredList
-    } else {
-        summary.filteredList.filter { row ->
-            val tx = row.preview
-            tx.title.lowercase(Locale.ROOT).contains(normalizedQuery) ||
-                tx.category.label.lowercase(Locale.ROOT).contains(normalizedQuery) ||
-                tx.note.lowercase(Locale.ROOT).contains(normalizedQuery)
-        }
-    }
+    val displayedTransactions = summary.filteredList
     val cashflowSummary = computeNotesCashflowSummary(
         if (hasActiveFilter) displayedTransactions else allTransactionsForDate
     )
@@ -533,13 +533,30 @@ fun NotesTabScreen(
             )
         } else {
             upcomingAgenda.forEach { ev ->
-                val isRealized = ev.realizedTxId != null ||
-                    (ev.repeatRule.preset == "none" && ev.realizedDates.contains(ev.dueDate))
+                val parsedStart = runCatching { LocalDate.parse(ev.dueDate) }.getOrNull()
+                val nextOcc = parsedStart?.let { start ->
+                    RepeatRuleExpander.nextRelevantOccurrence(
+                        eventId = ev.id,
+                        title = ev.title,
+                        kind = ev.kind,
+                        amountRp = ev.amountRp,
+                        priority = ev.priority,
+                        startDate = start,
+                        repeatRule = ev.repeatRule.toModel(),
+                        realizedDates = ev.realizedDates.toSet(),
+                        today = todayDate,
+                        lookaheadDays = 60L
+                    )
+                }
+                val resolvedOccDate = nextOcc?.let { DateFormatter.toApiDate(it.occurrenceDate) } ?: ev.dueDate
+                val isRealized = nextOcc?.isRealized
+                    ?: (ev.realizedTxId != null ||
+                        (ev.repeatRule.preset == "none" && ev.realizedDates.contains(ev.dueDate)))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 64.dp)
-                        .clickable(role = Role.Button, onClick = { onAgendaClick(ev) })
+                        .clickable(role = Role.Button, onClick = { onAgendaClick(ev, resolvedOccDate) })
                         .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -551,7 +568,7 @@ fun NotesTabScreen(
                             color = LagoonColors.Ink
                         )
                         Text(
-                            text = "${agendaKindLabel(ev.kind)} · ${DateFormatter.formatDisplay(ev.dueDate)}" +
+                            text = "${agendaKindLabel(ev.kind)} · ${DateFormatter.formatDisplay(resolvedOccDate)}" +
                                 if (isRealized) " · Selesai" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isRealized) LagoonColors.Primary else LagoonColors.Muted

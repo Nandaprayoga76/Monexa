@@ -89,6 +89,14 @@ def _headers(token: str, idem_key: str | None = None) -> dict[str, str]:
     return headers
 
 
+def _set_profile(user: User, *, opening_rp: int, reserve_rp: int, version: int = 1) -> None:
+    AccountProfile.objects.filter(user=user).update(
+        opening_rp=opening_rp,
+        reserve_rp=reserve_rp,
+        version=version,
+    )
+
+
 def _mutate(
     client: Client,
     token: str,
@@ -1492,3 +1500,529 @@ def test_reset_demo_f01_clears_all_v2_tables(client: Client) -> None:
     assert SavedPlan.objects.filter(user=user).count() == 0
     assert FeedbackLog.objects.filter(user=user).count() == 0
     assert AgendaEvent.objects.filter(user=user).count() == 2
+
+
+# ---------------------------------------------------------------------------
+# Regresi QA Round 3 (#1, #2, #3, #6, #7c, #7d, #8, #9, #10, #11, #12a/b/d)
+# ---------------------------------------------------------------------------
+
+
+def test_qa_delete_realized_tx_unlocks_occurrence_and_validates_schedule(client: Client) -> None:
+    user = _make_user("qa_realize_unlock")
+    _set_profile(user, opening_rp=500_000, reserve_rp=100_000)
+    token = _login(client, "qa_realize_unlock")
+    today = engine.today_jakarta()
+
+    # Buat tagihan bulanan pada tanggal hari ini.
+    ev = AgendaEvent.objects.create(
+        user=user,
+        kind="bill",
+        title="Sewa Bulanan",
+        amount_rp=100_000,
+        due_date=today,
+        priority=5,
+        repeat_rule={"preset": "monthly"},
+    )
+
+    # #6: realisasi di tanggal di luar jadwal wajib ditolak 422 INVALID_OCCURRENCE_DATE.
+    off_date = (today + timedelta(days=3)).isoformat()
+    bad_resp = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "realize_agenda_event",
+                "expected_version": 1,
+                "agenda_event_id": str(ev.id),
+                "occurrence_date": off_date,
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert bad_resp.status_code == 422, bad_resp.content
+    assert bad_resp.json()["code"] == "INVALID_OCCURRENCE_DATE"
+
+    # Realisasi pada tanggal jadwal berhasil -> v2.
+    r1 = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "realize_agenda_event",
+                "expected_version": 1,
+                "agenda_event_id": str(ev.id),
+                "occurrence_date": today.isoformat(),
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert r1.status_code == 200, r1.content
+    tx_id = r1.json()["created_id"]
+    assert AgendaOccurrenceRealization.objects.filter(agenda_event=ev, occurrence_date=today).count() == 1
+
+    # #2: hapus transaksi hasil realisasi menghapus baris realisasi sehingga tidak terkunci selamanya.
+    del_resp = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "delete_transaction",
+                "expected_version": 2,
+                "transaction_id": tx_id,
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert del_resp.status_code == 200, del_resp.content
+    assert AgendaOccurrenceRealization.objects.filter(agenda_event=ev, occurrence_date=today).count() == 0
+
+    # Realisasi ulang pada tanggal yang sama wajib berhasil 200 (bukan 409 ALREADY_REALIZED).
+    r2 = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "realize_agenda_event",
+                "expected_version": 3,
+                "agenda_event_id": str(ev.id),
+                "occurrence_date": today.isoformat(),
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert r2.status_code == 200, r2.content
+
+
+def test_qa_update_transaction_syncs_goal_saved_rp(client: Client) -> None:
+    user = _make_user("qa_goal_sync")
+    _set_profile(user, opening_rp=1_000_000, reserve_rp=100_000)
+    token = _login(client, "qa_goal_sync")
+    today = engine.today_jakarta()
+
+    goal = SavingsGoal.objects.create(
+        user=user,
+        title="Kamera",
+        target_rp=300_000,
+        saved_rp=0,
+        due_date=today + timedelta(days=30),
+        priority=3,
+    )
+    contrib = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "contribute_goal",
+                "expected_version": 1,
+                "goal_id": str(goal.id),
+                "amount_rp": 100_000,
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert contrib.status_code == 200, contrib.content
+    tx_id = contrib.json()["created_id"]
+    goal.refresh_from_db()
+    assert goal.saved_rp == 100_000
+
+    # Edit nominal kontribusi -> saved_rp ikut naik.
+    upd1 = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "update_transaction",
+                "expected_version": 2,
+                "transaction_id": tx_id,
+                "amount_rp": 200_000,
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert upd1.status_code == 200, upd1.content
+    goal.refresh_from_db()
+    assert goal.saved_rp == 200_000
+
+    # Edit nominal melebihi target -> 422.
+    upd_over = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "update_transaction",
+                "expected_version": 3,
+                "transaction_id": tx_id,
+                "amount_rp": 400_000,
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert upd_over.status_code == 422, upd_over.content
+
+    # Ubah jenis transaksi menjadi income -> rollback saved_rp dan putus tautan goal.
+    upd_flip = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "update_transaction",
+                "expected_version": 3,
+                "transaction_id": tx_id,
+                "tx_type": "income",
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert upd_flip.status_code == 200, upd_flip.content
+    goal.refresh_from_db()
+    tx = Transaction.objects.get(id=tx_id)
+    assert goal.saved_rp == 0
+    assert tx.goal_id is None
+
+
+def test_qa_privacy_title_note_and_category_scrubbing(client: Client) -> None:
+    user = _make_user("qa_pii_cat", display_name="Budi Santoso")
+    _set_profile(user, opening_rp=500_000, reserve_rp=100_000)
+    token = _login(client, "qa_pii_cat")
+
+    # #9: title kosong tidak boleh jatuh ke note privat.
+    resp = client.post(
+        "/api/mutate",
+        data=json.dumps(
+            {
+                "operation": "add_transaction",
+                "expected_version": 1,
+                "tx_type": "expense",
+                "amount_rp": 50_000,
+                "category": "makan 081234567890",
+                "title": "",
+                "note": "RAHASIA_PRIBADI_12345",
+            }
+        ),
+        content_type="application/json",
+        **_headers(token, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert resp.status_code == 200, resp.content
+    tx = Transaction.objects.get(id=resp.json()["created_id"])
+    assert "RAHASIA_PRIBADI_12345" not in tx.title
+    assert tx.title == "makan 081234567890"
+
+    # #8: query_ledger menyamarkan PII di kolom category.
+    from core.agent_tools import AgentToolRuntime
+
+    run = AgentRun.objects.create(
+        user=user,
+        state_version=2,
+        goal_text="Ringkas transaksi",
+        mode="live",
+        status="running",
+    )
+    runtime = AgentToolRuntime(
+        user=user,
+        run_id=run.id,
+        state_version=2,
+        today=engine.today_jakarta(),
+    )
+    result = runtime.execute("query_ledger", {})
+    payload_str = json.dumps(result)
+    assert "081234567890" not in payload_str
+    assert "RAHASIA_PRIBADI_12345" not in payload_str
+    assert "[PHONE]" in payload_str
+
+
+def test_qa_watchdog_recurring_income_and_bigint_string_validation(client: Client) -> None:
+    user = _make_user("qa_wd_bigint")
+    _set_profile(user, opening_rp=500_000, reserve_rp=100_000)
+    token = _login(client, "qa_wd_bigint")
+    today = engine.today_jakarta()
+
+    # #7c: pemasukan tidak pasti bulanan; siklus lalu sudah lunas, siklus terbaru belum.
+    ev = AgendaEvent.objects.create(
+        user=user,
+        kind="income_uncertain",
+        title="Honor Bulanan",
+        amount_rp=250_000,
+        due_date=today - timedelta(days=40),
+        priority=2,
+        repeat_rule={"preset": "monthly"},
+    )
+    tx_old = Transaction.objects.create(
+        user=user,
+        tx_type="income",
+        title="Honor Lama",
+        amount_rp=250_000,
+        category="income_uncertain",
+        tx_date=today - timedelta(days=40),
+        dedup_hash="old-honor",
+    )
+    AgendaOccurrenceRealization.objects.create(
+        user=user,
+        agenda_event=ev,
+        occurrence_date=ev.due_date,
+        realized_tx=tx_old,
+    )
+    AgendaEvent.objects.create(
+        user=user,
+        kind="bill",
+        title="Tagihan Besok",
+        amount_rp=100_000,
+        due_date=today + timedelta(days=1),
+        priority=5,
+    )
+    state_resp = client.get("/api/state", **_headers(token))
+    assert state_resp.status_code == 200
+    wd = state_resp.json()["watchdog_alert"]
+    assert wd is not None
+    assert wd["overdue_income_count"] == 1
+
+    # #7d: string integer > BIGINT_MAX pada purchase_amount_rp wajib ditolak 422.
+    bad_agent = client.post(
+        "/api/agent/runs",
+        data=json.dumps(
+            {
+                "goal_text": "Uji batas",
+                "expected_version": 1,
+                "llm_consent": True,
+                "purchase_amount_rp": "99999999999999999999999999",
+            }
+        ),
+        content_type="application/json",
+        **_headers(token),
+    )
+    assert bad_agent.status_code == 422, bad_agent.content
+
+
+def test_qa_hmac_binding_for_draft_and_plan_option_signature(client: Client) -> None:
+    from core.agent_tools import sign_mutation_draft, sign_option_id
+
+    user_a = _make_user("qa_hmac_a")
+    user_b = _make_user("qa_hmac_b")
+    _set_profile(user_a, opening_rp=500_000, reserve_rp=100_000)
+    token_a = _login(client, "qa_hmac_a")
+    today = engine.today_jakarta()
+
+    run = AgentRun.objects.create(
+        user=user_a,
+        state_version=1,
+        goal_text="Tes HMAC",
+        mode="live",
+        status="completed",
+    )
+    ops = [
+        {
+            "operation": "add_transaction",
+            "preview_label": "Tambah pengeluaran",
+            "balance_delta_rp": -10_000,
+            "duplicate_warning": False,
+            "params": {"tx_type": "expense", "amount_rp": 10_000, "category": "makan", "title": "Kopi"},
+        }
+    ]
+    prop_id = uuid.uuid4()
+    # Tanda tangan memakai user_b -> wajib ditolak 422 INVALID_DRAFT_SIGNATURE.
+    wrong_user_sig = sign_mutation_draft(ops, user_b.id, prop_id, run.id, 1)
+    Proposal.objects.create(
+        id=prop_id,
+        run=run,
+        user=user_a,
+        state_version=1,
+        proposal_type="mutation_draft",
+        options_json=[],
+        draft_payload_json={"signature": wrong_user_sig, "operations": ops},
+        status="pending",
+        expires_at=engine.utc_now() + timedelta(minutes=20),
+    )
+    bad_draft = client.post(
+        "/api/decision",
+        data=json.dumps(
+            {
+                "proposal_id": str(prop_id),
+                "proposal_version": 1,
+                "expected_version": 1,
+                "decision": "approve",
+            }
+        ),
+        content_type="application/json",
+        **_headers(token_a, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert bad_draft.status_code == 422, bad_draft.content
+    assert bad_draft.json()["code"] == "INVALID_DRAFT_SIGNATURE"
+
+    # #10: tanda tangan option_id plan yang tidak cocok dengan isi opsi wajib ditolak 422.
+    fake_opt_id = sign_option_id("deadbeefdeadbeef", run.id, 1)
+    plan_prop = Proposal.objects.create(
+        run=run,
+        user=user_a,
+        state_version=1,
+        proposal_type="plan",
+        options_json=[
+            {
+                "option_id": fake_opt_id,
+                "action_type": "cap",
+                "purchase_amount_rp": 50_000,
+                "purchase_date": today.isoformat(),
+                "deferred_goal_ids": [],
+                "projection": {"horizon_days": 14},
+            }
+        ],
+        status="pending",
+        expires_at=engine.utc_now() + timedelta(minutes=20),
+    )
+    bad_plan = client.post(
+        "/api/decision",
+        data=json.dumps(
+            {
+                "proposal_id": str(plan_prop.id),
+                "proposal_version": 1,
+                "expected_version": 1,
+                "option_id": fake_opt_id,
+                "decision": "approve",
+            }
+        ),
+        content_type="application/json",
+        **_headers(token_a, idem_key=f"qa-{uuid.uuid4()}"),
+    )
+    assert bad_plan.status_code == 422, bad_plan.content
+    assert bad_plan.json()["code"] == "INVALID_OPTION_SIGNATURE"
+
+
+def test_qa_mid_loop_fallback_stales_orphan_proposal_and_reports_deficit() -> None:
+    from core.agent_tools import AgentToolRuntime
+    from core.orchestrator import _run_local_fallback
+
+    user = _make_user("qa_orphan_fb")
+    _set_profile(user, opening_rp=100_000, reserve_rp=100_000)
+    today = engine.today_jakarta()
+    AgendaEvent.objects.create(
+        user=user,
+        kind="bill",
+        title="Sewa Besar",
+        amount_rp=500_000,
+        due_date=today + timedelta(days=1),
+        priority=5,
+    )
+    run = AgentRun.objects.create(
+        user=user,
+        state_version=1,
+        goal_text="Bisa beli laptop Rp200.000 hari ini?",
+        mode="live",
+        status="running",
+    )
+    orphan = Proposal.objects.create(
+        run=run,
+        user=user,
+        state_version=1,
+        proposal_type="mutation_draft",
+        options_json=[],
+        draft_payload_json={"signature": "drf_old", "operations": []},
+        status="pending",
+        expires_at=engine.utc_now() + timedelta(minutes=15),
+    )
+
+    # #12a: get_conflicts(0) tidak boleh meracuni latest_purchase.
+    runtime = AgentToolRuntime(user=user, run_id=run.id, state_version=1, today=today)
+    runtime.execute("get_conflicts", {"purchase_amount_rp": 0})
+    assert runtime.latest_purchase is None
+
+    # #11 & #12d: fallback men-stale-kan proposal yatim & menampilkan ringkasan defisit saat 0 opsi aman.
+    finished = _run_local_fallback(
+        run=run,
+        user=user,
+        today=today,
+        started_monotonic=0.0,
+        horizon_days=14,
+        purchase_amount_rp=200_000,
+        purchase_date=today,
+        existing_trace=runtime.trace_steps,
+        fallback_reason="test_mid_loop_failure",
+    )
+    orphan.refresh_from_db()
+    assert orphan.status == "stale"
+    assert finished.mode == "local_fallback"
+    assert "Tidak ada opsi aman" in finished.assistant_message
+    assert "Rp" in finished.assistant_message
+
+
+@pytest.mark.django_db(transaction=True)
+def test_qa_split_v1_to_v2_migration_on_populated_postgres() -> None:
+    """#1: pastikan migrasi 0001 -> 0002 -> 0003 -> 0004 sukses pada DB PostgreSQL v1.2 berisi data."""
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    executor = MigrationExecutor(connection)
+    migrate_from = [("core", "0001_initial")]
+    migrate_to = [("core", "0004_spec_v2_schema_cleanup")]
+
+    executor.migrate(migrate_from)
+    old_apps = executor.loader.project_state(migrate_from).apps
+    OldUser = old_apps.get_model("core", "User")
+    OldTx = old_apps.get_model("core", "Transaction")
+    OldAgenda = old_apps.get_model("core", "AgendaEvent")
+
+    today = engine.today_jakarta()
+    old_user = OldUser.objects.create(username="mig_v1_user", password="!", is_demo=False)
+    goal_tx = OldTx.objects.create(
+        user=old_user,
+        tx_type="expense",
+        amount_rp=150_000,
+        category="tabungan",
+        tx_date=today,
+        note="CATATAN_RAHASIA_MIGRASI",
+        dedup_hash="mig-hash-1",
+    )
+    bill_tx = OldTx.objects.create(
+        user=old_user,
+        tx_type="expense",
+        amount_rp=350_000,
+        category="sewa",
+        tx_date=today,
+        note="CATATAN_SEWA_PRIVAT",
+        dedup_hash="mig-hash-2",
+    )
+    goal_ev = OldAgenda.objects.create(
+        user=old_user,
+        kind="goal",
+        title="Target Laptop",
+        amount_rp=150_000,
+        due_date=today + timedelta(days=10),
+        priority=2,
+        recurrence="none",
+        realized_tx=goal_tx,
+    )
+    bill_ev = OldAgenda.objects.create(
+        user=old_user,
+        kind="bill",
+        title="Sewa Kost",
+        amount_rp=350_000,
+        due_date=today,
+        priority=5,
+        recurrence="monthly",
+        realized_tx=bill_tx,
+    )
+
+    try:
+        executor = MigrationExecutor(connection)
+        executor.migrate(migrate_to)
+        new_apps = executor.loader.project_state(migrate_to).apps
+        NewGoal = new_apps.get_model("core", "SavingsGoal")
+        NewTx = new_apps.get_model("core", "Transaction")
+        NewAgenda = new_apps.get_model("core", "AgendaEvent")
+        NewReal = new_apps.get_model("core", "AgendaOccurrenceRealization")
+
+        migrated_goal = NewGoal.objects.get(id=goal_ev.id)
+        assert migrated_goal.title == "Target Laptop"
+        assert migrated_goal.saved_rp == 150_000
+
+        migrated_goal_tx = NewTx.objects.get(id=goal_tx.id)
+        assert migrated_goal_tx.goal_id == goal_ev.id
+        assert "CATATAN_RAHASIA_MIGRASI" not in migrated_goal_tx.title
+
+        migrated_bill_tx = NewTx.objects.get(id=bill_tx.id)
+        assert "CATATAN_SEWA_PRIVAT" not in migrated_bill_tx.title
+
+        migrated_bill = NewAgenda.objects.get(id=bill_ev.id)
+        assert migrated_bill.repeat_rule == {"preset": "monthly"}
+        assert NewReal.objects.filter(agenda_event_id=bill_ev.id, occurrence_date=today).exists()
+    finally:
+        # Pastikan skema DB uji selalu kembali ke migrasi terbaru.
+        executor = MigrationExecutor(connection)
+        executor.migrate(migrate_to)

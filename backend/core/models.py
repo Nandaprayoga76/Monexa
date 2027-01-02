@@ -267,7 +267,7 @@ class AgendaOccurrenceRealization(models.Model):
         Transaction,
         null=True,
         blank=True,
-        on_delete=models.SET_NULL,
+        on_delete=models.CASCADE,
         related_name="realized_occurrence",
     )
     created_at = models.DateTimeField(auto_now_add=True)

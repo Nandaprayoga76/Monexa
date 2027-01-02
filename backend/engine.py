@@ -654,6 +654,341 @@ def _iter_rule_dates(start: date, rule: RepeatRule, limit_date: date) -> list[da
     return results
 
 
+def _is_high_freq_rule(rule: RepeatRule) -> bool:
+    """Aturan berfrekuensi tinggi (harian/mingguan) dibatasi 1 tunggakan agar proyeksi tidak meledak."""
+    if rule.preset in ("daily", "weekdays", "weekly", "biweekly"):
+        return True
+    if rule.preset == "custom" and rule.freq in ("daily", "weekly"):
+        return True
+    return False
+
+
+def _prev_weekday(d: date) -> date:
+    dow = _day_of_week_sun0(d)
+    if dow == 1:  # Senin -> Jumat
+        return d - timedelta(days=3)
+    if dow == 0:  # Minggu -> Jumat
+        return d - timedelta(days=2)
+    return d - timedelta(days=1)
+
+
+def _last_weekday_on_or_before(d: date) -> date:
+    dow = _day_of_week_sun0(d)
+    if dow == 0:  # Minggu -> Jumat
+        return d - timedelta(days=2)
+    if dow == 6:  # Sabtu -> Jumat
+        return d - timedelta(days=1)
+    return d
+
+
+def _first_occurrence_on_or_after(start: date, rule: RepeatRule, target: date) -> date | None:
+    """Lompat O(1) ke kemunculan pertama >= max(start, target) untuk aturan tanpa batas count."""
+    if target <= start:
+        return _first_weekday_on_or_after(start) if rule.preset == "weekdays" else start
+
+    if rule.preset == "none":
+        return None
+
+    if rule.preset == "weekdays":
+        return _first_weekday_on_or_after(target)
+
+    if rule.preset == "daily" or (rule.preset == "custom" and rule.freq == "daily"):
+        step_days = 1 if rule.preset == "daily" else rule.interval
+        delta = (target - start).days
+        steps = (delta + step_days - 1) // step_days
+        return start + timedelta(days=steps * step_days)
+
+    if rule.preset in ("weekly", "biweekly") or (
+        rule.preset == "custom" and rule.freq == "weekly" and not rule.by_day
+    ):
+        step_days = 7 if rule.preset == "weekly" else (14 if rule.preset == "biweekly" else 7 * rule.interval)
+        delta = (target - start).days
+        steps = (delta + step_days - 1) // step_days
+        return start + timedelta(days=steps * step_days)
+
+    if rule.preset == "custom" and rule.freq == "weekly" and rule.by_day:
+        start_week = start - timedelta(days=_day_of_week_sun0(start))
+        target_week = target - timedelta(days=_day_of_week_sun0(target))
+        weeks_delta = (target_week - start_week).days // 7
+        week_idx = max(0, weeks_delta // rule.interval)
+        for _ in range(2):
+            current_week = start_week + timedelta(days=7 * rule.interval * week_idx)
+            for dow in rule.by_day:
+                occ = current_week + timedelta(days=dow)
+                if occ >= start and occ >= target:
+                    return occ
+            week_idx += 1
+        return None
+
+    if rule.preset == "monthly" or (rule.preset == "custom" and rule.freq == "monthly"):
+        month_step = 1 if rule.preset == "monthly" else rule.interval
+        months_diff = (target.year - start.year) * 12 + (target.month - start.month)
+        k = max(0, (months_diff + month_step - 1) // month_step)
+        while True:
+            occ = _add_months(start, month_step * k)
+            if occ >= target:
+                return occ
+            k += 1
+
+    if rule.preset == "yearly" or (rule.preset == "custom" and rule.freq == "yearly"):
+        year_step = 1 if rule.preset == "yearly" else rule.interval
+        years_diff = target.year - start.year
+        k = max(0, (years_diff + year_step - 1) // year_step)
+        while True:
+            occ = _add_months(start, 12 * year_step * k)
+            if occ >= target:
+                return occ
+            k += 1
+
+    raise ValueError(f"Unsupported repeat preset: {rule.preset!r}")
+
+
+def _iter_rule_dates_in_range(
+    start: date,
+    rule: RepeatRule,
+    range_start: date,
+    range_end: date,
+) -> list[date]:
+    """Hasilkan tanggal kejadian terurut di dalam [range_start, range_end] dengan lompatan O(1)."""
+    if rule.end_type == "until" and rule.until is not None:
+        effective_limit = min(range_end, rule.until)
+    else:
+        effective_limit = range_end
+
+    if effective_limit < start or effective_limit < range_start:
+        return []
+
+    if rule.preset == "none":
+        return [start] if range_start <= start <= effective_limit else []
+
+    effective_start = max(start, range_start)
+    if rule.end_type == "count":
+        all_dates = _iter_rule_dates(start, rule, effective_limit)
+        return [occ for occ in all_dates if effective_start <= occ <= effective_limit]
+
+    results: list[date] = []
+    if rule.preset == "weekdays":
+        current = _first_weekday_on_or_after(effective_start)
+        steps = 0
+        while current <= effective_limit and steps < MAX_EXPANSION_STEPS:
+            results.append(current)
+            current = _next_weekday(current)
+            steps += 1
+        return results
+
+    if rule.preset == "custom" and rule.freq == "weekly" and rule.by_day:
+        start_week = start - timedelta(days=_day_of_week_sun0(start))
+        first = _first_occurrence_on_or_after(start, rule, effective_start)
+        if first is None or first > effective_limit:
+            return []
+        first_week = first - timedelta(days=_day_of_week_sun0(first))
+        week_idx = max(0, ((first_week - start_week).days // 7) // rule.interval)
+        steps = 0
+        while steps < MAX_EXPANSION_STEPS:
+            current_week = start_week + timedelta(days=7 * rule.interval * week_idx)
+            if current_week > effective_limit:
+                break
+            for dow in rule.by_day:
+                occ = current_week + timedelta(days=dow)
+                if occ < effective_start:
+                    continue
+                if occ > effective_limit:
+                    return results
+                results.append(occ)
+                steps += 1
+                if steps >= MAX_EXPANSION_STEPS:
+                    return results
+            week_idx += 1
+        return results
+
+    first = _first_occurrence_on_or_after(start, rule, effective_start)
+    if first is None or first > effective_limit:
+        return []
+
+    if rule.preset == "daily" or (rule.preset == "custom" and rule.freq == "daily"):
+        step_days = 1 if rule.preset == "daily" else rule.interval
+        current = first
+        steps = 0
+        while current <= effective_limit and steps < MAX_EXPANSION_STEPS:
+            results.append(current)
+            current = current + timedelta(days=step_days)
+            steps += 1
+        return results
+
+    if rule.preset in ("weekly", "biweekly") or (rule.preset == "custom" and rule.freq == "weekly"):
+        step_days = 7 if rule.preset == "weekly" else (14 if rule.preset == "biweekly" else 7 * rule.interval)
+        current = first
+        steps = 0
+        while current <= effective_limit and steps < MAX_EXPANSION_STEPS:
+            results.append(current)
+            current = current + timedelta(days=step_days)
+            steps += 1
+        return results
+
+    if rule.preset == "monthly" or (rule.preset == "custom" and rule.freq == "monthly"):
+        month_step = 1 if rule.preset == "monthly" else rule.interval
+        base_months = (first.year - start.year) * 12 + (first.month - start.month)
+        base_k = max(0, base_months // month_step)
+        for offset in range(MAX_EXPANSION_STEPS):
+            occ = _add_months(start, month_step * (base_k + offset))
+            if occ < effective_start:
+                continue
+            if occ > effective_limit:
+                break
+            results.append(occ)
+        return results
+
+    if rule.preset == "yearly" or (rule.preset == "custom" and rule.freq == "yearly"):
+        year_step = 1 if rule.preset == "yearly" else rule.interval
+        base_k = max(0, (first.year - start.year) // year_step)
+        for offset in range(MAX_EXPANSION_STEPS):
+            occ = _add_months(start, 12 * year_step * (base_k + offset))
+            if occ < effective_start:
+                continue
+            if occ > effective_limit:
+                break
+            results.append(occ)
+        return results
+
+    raise ValueError(f"Unsupported repeat preset: {rule.preset!r}")
+
+
+def _latest_unpaid_before(
+    start: date,
+    rule: RepeatRule,
+    cutoff: date,
+    realized_set: set[date],
+) -> date | None:
+    """Cari tanggal jadwal belum lunas paling baru sebelum `cutoff`."""
+    if cutoff <= start:
+        return None
+    effective_last = cutoff - timedelta(days=1)
+    if rule.end_type == "until" and rule.until is not None:
+        effective_last = min(effective_last, rule.until)
+    if effective_last < start:
+        return None
+
+    if rule.preset == "none":
+        return start if start not in realized_set else None
+
+    if rule.end_type == "count":
+        all_dates = _iter_rule_dates(start, rule, effective_last)
+        for occ_date in reversed(all_dates):
+            if occ_date not in realized_set:
+                return occ_date
+        return None
+
+    if rule.preset == "weekdays":
+        current = _last_weekday_on_or_before(effective_last)
+        steps = 0
+        while current >= start and steps < MAX_EXPANSION_STEPS:
+            if current not in realized_set:
+                return current
+            current = _prev_weekday(current)
+            steps += 1
+        return None
+
+    if rule.preset == "custom" and rule.freq == "weekly" and rule.by_day:
+        start_week = start - timedelta(days=_day_of_week_sun0(start))
+        last_week = effective_last - timedelta(days=_day_of_week_sun0(effective_last))
+        weeks_delta = (last_week - start_week).days // 7
+        week_idx = max(0, weeks_delta // rule.interval)
+        reversed_days = tuple(reversed(rule.by_day))
+        steps = 0
+        while week_idx >= 0 and steps < MAX_EXPANSION_STEPS:
+            current_week = start_week + timedelta(days=7 * rule.interval * week_idx)
+            for dow in reversed_days:
+                occ = current_week + timedelta(days=dow)
+                if occ > effective_last:
+                    continue
+                if occ < start:
+                    return None
+                if occ not in realized_set:
+                    return occ
+                steps += 1
+                if steps >= MAX_EXPANSION_STEPS:
+                    return None
+            week_idx -= 1
+        return None
+
+    if rule.preset == "daily" or (rule.preset == "custom" and rule.freq == "daily"):
+        step_days = 1 if rule.preset == "daily" else rule.interval
+        k = (effective_last - start).days // step_days
+        for offset in range(MAX_EXPANSION_STEPS):
+            idx = k - offset
+            if idx < 0:
+                break
+            occ = start + timedelta(days=idx * step_days)
+            if occ not in realized_set:
+                return occ
+        return None
+
+    if rule.preset in ("weekly", "biweekly") or (rule.preset == "custom" and rule.freq == "weekly"):
+        step_days = 7 if rule.preset == "weekly" else (14 if rule.preset == "biweekly" else 7 * rule.interval)
+        k = (effective_last - start).days // step_days
+        for offset in range(MAX_EXPANSION_STEPS):
+            idx = k - offset
+            if idx < 0:
+                break
+            occ = start + timedelta(days=idx * step_days)
+            if occ not in realized_set:
+                return occ
+        return None
+
+    if rule.preset == "monthly" or (rule.preset == "custom" and rule.freq == "monthly"):
+        month_step = 1 if rule.preset == "monthly" else rule.interval
+        months_diff = (effective_last.year - start.year) * 12 + (effective_last.month - start.month)
+        k = max(0, months_diff // month_step)
+        while k >= 0 and _add_months(start, month_step * k) > effective_last:
+            k -= 1
+        for offset in range(MAX_EXPANSION_STEPS):
+            idx = k - offset
+            if idx < 0:
+                break
+            occ = _add_months(start, month_step * idx)
+            if occ not in realized_set:
+                return occ
+        return None
+
+    if rule.preset == "yearly" or (rule.preset == "custom" and rule.freq == "yearly"):
+        year_step = 1 if rule.preset == "yearly" else rule.interval
+        k = max(0, (effective_last.year - start.year) // year_step)
+        while k >= 0 and _add_months(start, 12 * year_step * k) > effective_last:
+            k -= 1
+        for offset in range(MAX_EXPANSION_STEPS):
+            idx = k - offset
+            if idx < 0:
+                break
+            occ = _add_months(start, 12 * year_step * idx)
+            if occ not in realized_set:
+                return occ
+        return None
+
+    return None
+
+
+def is_scheduled_occurrence(event: AgendaEvent, target_date: date) -> bool:
+    """Validasi apakah `target_date` benar-benar termasuk jadwal pengulangan agenda."""
+    rule = _event_rule(event)
+    matches = _iter_rule_dates_in_range(event.due_date, rule, target_date, target_date)
+    return target_date in matches
+
+
+def has_overdue_unpaid_occurrence(
+    event: AgendaEvent,
+    today: date,
+    realized_dates: Iterable[date] = (),
+) -> bool:
+    """Periksa apakah ada kejadian jadwal < today yang belum direalisasikan."""
+    rule = _event_rule(event)
+    realized_set: set[date] = set(event.realized_dates)
+    for d in realized_dates:
+        realized_set.add(parse_date(d) if isinstance(d, str) else d)
+    if event.realized_tx_id is not None and rule.preset == "none":
+        realized_set.add(event.due_date)
+    return _latest_unpaid_before(event.due_date, rule, today, realized_set) is not None
+
+
 def expand_agenda_occurrences(
     event: AgendaEvent,
     range_start: date,
@@ -673,22 +1008,26 @@ def expand_agenda_occurrences(
     if event.realized_tx_id is not None and rule.preset == "none":
         realized_set.add(event.due_date)
 
-    all_dates = _iter_rule_dates(event.due_date, rule, range_end)
     occurrences: list[AgendaOccurrence] = []
 
-    if include_overdue and event.kind in OBLIGATION_KINDS:
-        for occ_date in all_dates:
-            if occ_date >= range_start:
-                break
-            if occ_date not in realized_set:
+    if include_overdue and event.kind in OBLIGATION_KINDS and event.due_date < range_start:
+        if _is_high_freq_rule(rule):
+            latest_unpaid = _latest_unpaid_before(event.due_date, rule, range_start, realized_set)
+            if latest_unpaid is not None:
                 occurrences.append(
-                    AgendaOccurrence(event_id=event.id, due_date=occ_date, realized=False)
+                    AgendaOccurrence(event_id=event.id, due_date=latest_unpaid, realized=False)
                 )
-                break
+        else:
+            overdue_end = range_start - timedelta(days=1)
+            overdue_dates = _iter_rule_dates_in_range(event.due_date, rule, event.due_date, overdue_end)
+            for occ_date in overdue_dates:
+                if occ_date not in realized_set:
+                    occurrences.append(
+                        AgendaOccurrence(event_id=event.id, due_date=occ_date, realized=False)
+                    )
 
-    for occ_date in all_dates:
-        if occ_date < range_start:
-            continue
+    in_range_dates = _iter_rule_dates_in_range(event.due_date, rule, range_start, range_end)
+    for occ_date in in_range_dates:
         occurrences.append(
             AgendaOccurrence(
                 event_id=event.id,
@@ -699,13 +1038,12 @@ def expand_agenda_occurrences(
     return occurrences
 
 
-def _goal_is_deferred_for_date(goal: SavingsGoal, today: date) -> bool:
-    if goal.deferred_until is None:
-        return False
+def _effective_goal_due_date(goal: SavingsGoal) -> date:
+    """Kembalikan tanggal efektif target setelah memperhitungkan penundaan `deferred_until`."""
     assert goal.due_date is not None
-    if goal.due_date < today:
-        return goal.deferred_until >= today
-    return goal.deferred_until >= goal.due_date
+    if goal.deferred_until is not None and goal.deferred_until > goal.due_date:
+        return goal.deferred_until
+    return goal.due_date
 
 
 def _event_day_indices(
@@ -796,13 +1134,11 @@ def _build_scenario_buckets(
     for goal in goals:
         if goal.remaining_rp <= 0 or goal.id in deferred_ids:
             continue
-        if _goal_is_deferred_for_date(goal, today):
-            continue
-        assert goal.due_date is not None
-        if goal.due_date < today:
+        effective_due = _effective_goal_due_date(goal)
+        if effective_due < today:
             outflows[0] += goal.remaining_rp
-        elif goal.due_date <= end_date:
-            outflows[(goal.due_date - today).days] += goal.remaining_rp
+        elif effective_due <= end_date:
+            outflows[(effective_due - today).days] += goal.remaining_rp
 
     return incomes, outflows
 
@@ -975,6 +1311,16 @@ def _make_option_id(
     return sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def compute_option_id(
+    action_type: ActionType,
+    amount_rp: int,
+    target_date: date,
+    deferred_ids: tuple[str, ...],
+) -> str:
+    """Hitung ID deterministik opsi untuk verifikasi ulang tanda tangan saat commit."""
+    return _make_option_id(action_type, amount_rp, target_date, deferred_ids)
+
+
 def _format_rp(amount_rp: int) -> str:
     sign = "-" if amount_rp < 0 else ""
     return f"{sign}Rp{abs(amount_rp):,}".replace(",", ".")
@@ -1097,17 +1443,13 @@ def resolve_conflicts(
                 )
             )
     for g in goal_tuple:
-        assert g.due_date is not None
-        if (
-            g.remaining_rp > 0
-            and not _goal_is_deferred_for_date(g, today)
-            and g.due_date <= end_date
-        ):
+        effective_due = _effective_goal_due_date(g)
+        if g.remaining_rp > 0 and effective_due <= end_date:
             eligible_items.append(
                 _DeferrableGoal(
                     id=g.id,
                     amount_rp=g.remaining_rp,
-                    due_date=g.due_date,
+                    due_date=effective_due,
                     priority=g.priority,
                     is_savings_goal=True,
                 )
@@ -1362,7 +1704,10 @@ def evaluate_goal_feasibility(
             projected_completion_date: date | None = today
         elif avg_daily_net_surplus_rp > 0:
             days_needed = (remaining_rp + avg_daily_net_surplus_rp - 1) // avg_daily_net_surplus_rp
-            projected_completion_date = today + timedelta(days=days_needed)
+            max_days = (date.max - today).days
+            projected_completion_date = (
+                today + timedelta(days=days_needed) if days_needed <= max_days else None
+            )
         else:
             projected_completion_date = None
 
