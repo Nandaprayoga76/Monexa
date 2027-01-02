@@ -4,11 +4,14 @@
     <string name="nav_workspace">Workspace</string>
     <string name="nav_ledger">Buku Besar</string>
 
-    <!-- Navigasi 5 Tab Lagoon V2 -->
+    <!-- Navigasi Hibrida 5 Tab Lagoon V2 (kunci lama tetap dipertahankan untuk layar yang belum dimigrasikan) -->
+    <string name="nav_dashboard">Dasbor</string>
     <string name="nav_agen">Agen</string>
     <string name="nav_catatan">Catatan</string>
     <string name="nav_goals">Goals</string>
+    <string name="nav_target">Target</string>
     <string name="nav_academy">Academy</string>
+    <string name="nav_calendar">Kalender</string>
     <string name="nav_profil">Profil</string>
 
     <!-- Sambutan & Masuk / Daftar -->
@@ -23,7 +26,7 @@
     <string name="auth_password_hint">Masukkan kata sandi</string>
     <string name="auth_confirm_password_label">Konfirmasi kata sandi</string>
     <string name="auth_confirm_password_hint">Ulangi kata sandi</string>
-    <string name="auth_privacy_notice">%1$s tidak terhubung ke bank dan tidak menyimpan saldo rekening aslimu. Aplikasi hanya menyimpan catatan, agenda, dan skenario simulasi yang kamu masukkan. Setiap analisis AI memerlukan izin baru darimu.</string>
+    <string name="auth_privacy_notice">%1$s tidak terhubung ke bank dan tidak menyimpan saldo rekening aslimu. Aplikasi hanya menyimpan catatan, agenda, target, dan skenario simulasi yang kamu masukkan. Analisis AI memerlukan persetujuanmu.</string>
     <string name="auth_error_invalid">Periksa nama pengguna dan kata sandi.</string>
     <string name="auth_error_session_expired">Sesi berakhir. Silakan masuk kembali.</string>
     <string name="auth_error_username_short">Nama pengguna minimal 3 karakter (huruf, angka, titik, garis bawah, atau tanda hubung).</string>
@@ -54,7 +57,25 @@
     <string name="quick_record_money">Catat uang</string>
     <string name="agent_input_hint">Tanya %1$s…</string>
     <string name="action_send">Kirim</string>
+    <string name="action_new_chat">Obrolan baru</string>
+    <string name="dock_open_agent">Buka Agen</string>
     <string name="agent_ambiguous_prompt">Berapa harganya dan kapan kamu mau membelinya?</string>
+
+    <!-- Tab Dasbor v2.0 -->
+    <string name="dashboard_deficit_banner">Laporan terbaru keuangan Anda menunjukkan risiko defisit.</string>
+    <string name="dashboard_see_detail">Lihat →</string>
+    <string name="dashboard_balance_label">Saldo aktual</string>
+    <string name="dashboard_safe_to_spend">Aman dibelanjakan</string>
+    <string name="dashboard_net_cashflow">Arus kas bersih</string>
+    <string name="dashboard_kpi_bill_title">Tagihan</string>
+    <string name="dashboard_kpi_due_prefix">jatuh tempo:</string>
+    <string name="dashboard_kpi_no_bill">Tidak ada tagihan mendesak.</string>
+    <string name="dashboard_kpi_goal_title">Target</string>
+    <string name="dashboard_kpi_goal_of">dari %1$s</string>
+    <string name="dashboard_kpi_no_goal">Belum ada target aktif.</string>
+    <string name="dashboard_recent_title">Riwayat Transaksi</string>
+    <string name="dashboard_see_all">Lihat semua →</string>
+    <string name="dashboard_recent_empty">Belum ada transaksi tercatat.</string>
 
     <!-- Banner Pengawas Proaktif (Watchdog) -->
     <string name="watchdog_title">Perlu perhatian</string>
@@ -66,19 +87,25 @@
     <!-- Bottom Sheet Persetujuan Cloud AI (2 Tombol Saja) -->
     <string name="ai_provider_label">%1$s Cloud AI</string>
     <string name="consent_title">Izinkan %1$s?</string>
-    <string name="consent_intro">Kami akan mengecek dampak rencana belanjamu. Izin ini hanya berlaku untuk satu analisis.</string>
-    <string name="consent_shared_body">Dibagikan untuk analisis ini: nominal pembelian, tanggal, total per kategori, saldo &amp; cadangan sintetis, serta jadwal tagihan/pemasukan (tanpa nama tempat atau catatan).</string>
-    <string name="consent_excluded_body">Tidak dibagikan: nama pengguna, email, nomor telepon, nomor rekening, kata sandi, nama tempat, dan catatan pribadi.</string>
-    <string name="consent_disclaimer">Hasilnya hanya untuk informasi. Kamu yang menentukan apakah rencana akan disimpan.</string>
+    <string name="consent_intro">Kami akan mengecek dampak rencana belanjamu. Izin berlaku selama kamu mengaktifkannya dan dapat dicabut kapan saja.</string>
+    <string name="consent_shared_body">Dibagikan saat izin aktif: nominal, tanggal, kategori, saldo &amp; cadangan, jadwal tagihan/pemasukan/target, serta judul item yang sudah disamarkan dari informasi pribadi.</string>
+    <string name="consent_excluded_body">Tidak dibagikan: catatan pribadi transaksi, nama pengguna, nama tampilan, email, nomor telepon, nomor rekening/NIK, dan kata sandi.</string>
+    <string name="consent_session_note">Izin berlaku selama kamu mengaktifkannya dan dapat dicabut kapan saja di Profil → Privasi Agen.</string>
+    <string name="consent_disclaimer">Hasilnya hanya untuk informasi. Kamu yang menentukan apakah rencana atau perubahan data akan disimpan.</string>
     <string name="action_allow_monexa_ai">Izinkan %1$s AI</string>
     <string name="action_cancel">Batal</string>
     <string name="consent_cancelled_message">Analisis dibatalkan. Catatan dan rencanamu tetap sama.</string>
 
-    <!-- Glass-Box Tool-Call Timeline -->
+    <!-- Glass-Box Tool-Call Timeline (v2.0: 8 tool) -->
+    <string name="tool_get_cashflow_overview">Memeriksa ringkasan saldo &amp; risiko</string>
+    <string name="tool_query_ledger">Membaca riwayat transaksi</string>
+    <string name="tool_query_agenda">Memeriksa jadwal &amp; tagihan berulang</string>
+    <string name="tool_check_goal_feasibility">Mengevaluasi kelayakan target dari kebiasaan</string>
     <string name="tool_get_conflicts">Memeriksa tagihan &amp; proyeksi 3 skenario</string>
     <string name="tool_get_behavior">Membaca kebiasaan belanja 7 hari</string>
     <string name="tool_compare_alternatives">Membandingkan opsi aman</string>
     <string name="tool_prepare_proposal">Menyiapkan draf rencana untuk ditinjau</string>
+    <string name="tool_draft_mutation">Menyiapkan draf perubahan data untuk konfirmasi</string>
 
     <!-- Grafik Digital Twin 3 Skenario & Lencana Non-Warna -->
     <string name="scenario_conservative">Konservatif</string>
@@ -94,13 +121,16 @@
 
     <!-- Keputusan, Modal Konfirmasi Terpisah, Fallback & Error -->
     <string name="action_approve_save">Setujui &amp; simpan</string>
+    <string name="action_save_changes">Simpan perubahan</string>
     <string name="action_counter">Tawar balik</string>
     <string name="action_reject">Tolak</string>
     <string name="confirm_cap_title">Simpan batas belanja Rp%1$s?</string>
     <string name="confirm_cap_body">Rencana batas untuk hari ini akan disimpan (versi v%1$d → v%2$d). Saldo aktual Rp%3$s dan transaksi tercatat tidak berubah.</string>
+    <string name="confirm_draft_title">Simpan %1$d perubahan?</string>
     <string name="decision_approved_message">Batas belanja Rp%1$s disimpan. Saldo aktual tetap Rp%2$s.</string>
     <string name="decision_rejected_message">Rencana ditolak. Preferensimu dicatat dan saldo tetap sama.</string>
     <string name="fallback_banner_message">%1$s sedang tidak tersedia. Menampilkan simulasi lokal deterministik.</string>
+    <string name="fallback_complex_draft_hint">Simulasi lokal tidak dapat menyusun draf perubahan ini. Gunakan formulir di tab Catatan, Target, atau Kalender.</string>
     <string name="error_stale_version">Rencana sudah berubah. Hitung ulang sebelum menyetujui.</string>
     <string name="action_recalculate">Hitung ulang</string>
     <string name="error_no_safe_options">Belum ada opsi aman yang menjaga cadangan. Kekurangan terbesar Rp%1$s pada %2$s.</string>
@@ -109,20 +139,69 @@
     <string name="error_offline_no_sync">Kamu sedang offline. Belum tersinkronisasi. Hubungkan kembali untuk menyimpan perubahan.</string>
     <string name="error_state_not_loaded">Status akun belum termuat. Periksa koneksi lalu coba lagi.</string>
 
-    <!-- Catatan, Goals, Academy Pratinjau & Profil -->
+    <!-- Catatan, Target, Academy Pratinjau & Profil -->
     <string name="ledger_empty">Belum ada transaksi. Catat yang pertama.</string>
     <string name="ledger_save_failed">Belum tersimpan. Coba lagi.</string>
     <string name="goals_empty">Buat target pertama</string>
     <string name="goals_achieved">Target tercapai</string>
+    <string name="goals_contribute_notice">Setoran ini dicatat sebagai pengeluaran tabungan dan mengurangi saldo aktual.</string>
     <string name="academy_preview_badge">Pratinjau materi</string>
     <string name="academy_try_with_agent">Coba dengan Agen</string>
     <string name="academy_draft_question">Bisa belanja Rp200.000 hari ini?</string>
     <string name="profile_ai_consent_info">Izin diminta setiap analisis</string>
+    <string name="profile_edit_title">Edit Profil</string>
+    <string name="profile_display_name_label">Nama tampilan</string>
+    <string name="profile_privacy_agent_section">Privasi Agen</string>
+    <string name="profile_use_history">Gunakan riwayat</string>
+    <string name="profile_behavior_period">Periode acuan</string>
+    <string name="profile_ai_consent_toggle">Izin %1$s Cloud AI</string>
     <string name="action_logout">Keluar</string>
 
-    <!-- TalkBack Accessibility Labels -->
+    <!-- TalkBack Accessibility Labels (varian lama dipertahankan untuk layar Wave sebelumnya) -->
     <string name="a11y_ledger_row">%1$s, Rp%2$s, ketuk untuk detail</string>
     <string name="a11y_goal_row">%1$s, %2$d persen, ketuk untuk detail</string>
+    <string name="a11y_ledger_row_v2">%1$s, %2$s, %3$s, ketuk untuk detail</string>
+    <string name="a11y_goal_row_v2">%1$s, %2$d persen, Rp%3$s dari Rp%4$s, ketuk untuk detail</string>
+
+    <!-- Tab Kalender & Pengulangan Agenda v2.0 -->
+    <string name="calendar_title">Kalender</string>
+    <string name="calendar_prev_month">Bulan sebelumnya</string>
+    <string name="calendar_next_month">Bulan berikutnya</string>
+    <string name="calendar_show_all_month">Tampilkan semua bulan ini</string>
+    <string name="calendar_filter_all">Semua</string>
+    <string name="calendar_filter_bill">Tagihan</string>
+    <string name="calendar_filter_income">Pemasukan</string>
+    <string name="calendar_due_prefix">Jatuh tempo %1$s</string>
+    <string name="calendar_status_done">Selesai</string>
+    <string name="calendar_status_bill">Tagihan Wajib</string>
+    <string name="calendar_status_essential">Kebutuhan</string>
+    <string name="calendar_status_income_fixed">Pemasukan Pasti</string>
+    <string name="calendar_status_income_uncertain">Tidak Pasti</string>
+    <string name="calendar_empty">Tidak ada jadwal pada pilihan ini.</string>
+    <string name="calendar_add_agenda">Tambah agenda</string>
+    <string name="recurrence_label">Pengulangan</string>
+    <string name="recurrence_none">Tidak berulang</string>
+    <string name="recurrence_daily">Setiap hari</string>
+    <string name="recurrence_weekdays">Setiap hari kerja (Sen–Jum)</string>
+    <string name="recurrence_weekly">Setiap minggu pada %1$s</string>
+    <string name="recurrence_biweekly">Setiap 2 minggu pada %1$s</string>
+    <string name="recurrence_monthly">Setiap bulan pada tanggal %1$d</string>
+    <string name="recurrence_yearly">Setiap tahun pada %1$d %2$s</string>
+    <string name="recurrence_custom">Kustom…</string>
+    <string name="recurrence_repeat_every">Ulangi setiap</string>
+    <string name="recurrence_repeat_on_days">Ulangi pada hari</string>
+    <string name="recurrence_min_one_day">Pilih minimal 1 hari</string>
+    <string name="recurrence_freq_daily">Hari</string>
+    <string name="recurrence_freq_weekly">Minggu</string>
+    <string name="recurrence_freq_monthly">Bulan</string>
+    <string name="recurrence_freq_yearly">Tahun</string>
+    <string name="recurrence_end_label">Berakhir</string>
+    <string name="recurrence_end_never">Tidak pernah</string>
+    <string name="recurrence_end_until">Pada tanggal</string>
+    <string name="recurrence_end_count">Setelah sejumlah kejadian</string>
+    <string name="recurrence_until_label">Sampai tanggal</string>
+    <string name="recurrence_count_label">Berhenti setelah (kali)</string>
+    <string name="recurrence_until_error">Tanggal berakhir harus sama atau setelah tanggal mulai</string>
 
     <!-- Eksekusi, Grafik & Negosiasi Tambahan -->
     <string name="horizon_option_days">%1$d hari</string>

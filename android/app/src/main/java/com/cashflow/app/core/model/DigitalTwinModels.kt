@@ -97,6 +97,20 @@ data class ProposalOptionModel(
     val projection: DigitalTwinChartModel?
 )
 
+data class MutationDraftOperationModel(
+    val operation: String,
+    val previewLabel: String,
+    val balanceDeltaRp: Long,
+    val duplicateWarning: Boolean,
+    val params: JsonObject
+)
+
+data class MutationDraftPayloadModel(
+    val signature: String,
+    val rationaleSummary: String,
+    val operations: List<MutationDraftOperationModel>
+)
+
 data class ParsedApiError(
     val statusCode: Int?,
     val code: String?,
@@ -191,6 +205,30 @@ fun parseProposalOptions(rawOptions: List<JsonObject>): List<ProposalOptionModel
             projection = projection
         )
     }
+}
+
+fun parseMutationDraftPayload(obj: JsonObject?): MutationDraftPayloadModel? {
+    if (obj == null) return null
+    val signature = obj.stringVal("signature")?.takeIf { it.isNotBlank() } ?: return null
+    val rationaleSummary = obj.stringVal("rationale_summary").orEmpty()
+    val rawOperations = obj["operations"] as? JsonArray ?: return null
+    val operations = rawOperations.mapNotNull { el ->
+        val opObj = el as? JsonObject ?: return@mapNotNull null
+        val operation = opObj.stringVal("operation")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        MutationDraftOperationModel(
+            operation = operation,
+            previewLabel = opObj.stringVal("preview_label")?.takeIf { it.isNotBlank() } ?: operation,
+            balanceDeltaRp = opObj.longVal("balance_delta_rp") ?: 0L,
+            duplicateWarning = opObj.boolVal("duplicate_warning") ?: false,
+            params = (opObj["params"] as? JsonObject) ?: JsonObject(emptyMap())
+        )
+    }
+    if (operations.isEmpty()) return null
+    return MutationDraftPayloadModel(
+        signature = signature,
+        rationaleSummary = rationaleSummary,
+        operations = operations
+    )
 }
 
 fun parseApiError(error: Throwable): ParsedApiError {

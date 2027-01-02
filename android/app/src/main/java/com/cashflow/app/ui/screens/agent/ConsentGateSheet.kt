@@ -1,5 +1,5 @@
 /**
- * Bottom Sheet Gerbang Persetujuan C01 (2 tombol saja: Izinkan atau Batal tanpa simulasi lokal).
+ * Bottom Sheet Gerbang Persetujuan sesi/opt-in (INV-07): tepat 2 tombol (Izinkan atau Batal).
  */
 package com.cashflow.app.ui.screens.agent
 
@@ -90,6 +90,12 @@ fun ConsentGateSheet(
                     color = LagoonColors.Ink
                 )
             }
+
+            Text(
+                text = stringResource(R.string.consent_session_note),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = LagoonColors.Muted
+            )
 
             Text(
                 text = stringResource(R.string.consent_disclaimer),

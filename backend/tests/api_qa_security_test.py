@@ -25,6 +25,7 @@ from core.auth import JWT_ALGORITHM, TOKEN_TYPE_ACCESS
 from core.models import (
     AccountProfile,
     AgendaEvent,
+    AgendaOccurrenceRealization,
     Proposal,
     Transaction,
     User,
@@ -45,6 +46,8 @@ REQUIRED_DAY2_ROUTES: tuple[tuple[str, str, bool, bool], ...] = (
     ("/api/plan", "post", True, False),
     ("/api/decision", "post", True, True),
     ("/api/agent/runs", "post", True, False),
+    ("/api/agent/threads/active", "get", True, False),
+    ("/api/agent/threads", "post", True, False),
 )
 
 
@@ -310,7 +313,7 @@ def test_cross_account_isolation_403_and_state_privacy(client: Client) -> None:
         idempotency_key=f"iso-realize-{uuid.uuid4()}",
     )
     assert realize_b.status_code == 403
-    assert AgendaEvent.objects.get(id=rent_event_a["id"]).realized_tx_id is None
+    assert not AgendaOccurrenceRealization.objects.filter(agenda_event_id=rent_event_a["id"]).exists()
 
     # Akun B dilarang menyetujui atau menolak proposal Akun A.
     for choice in ("approve", "reject"):
@@ -533,7 +536,7 @@ def test_validation_integrity_422_boundaries(client: Client) -> None:
         {
             "operation": "add_agenda_event",
             "expected_version": 1,
-            "kind": "goal",
+            "kind": "bill",
             "title": "   ",
             "amount_rp": 50_000,
             "due_date": today.isoformat(),
@@ -541,11 +544,19 @@ def test_validation_integrity_422_boundaries(client: Client) -> None:
         {
             "operation": "add_agenda_event",
             "expected_version": 1,
-            "kind": "goal",
+            "kind": "bill",
             "title": "Bad priority",
             "amount_rp": 50_000,
             "due_date": today.isoformat(),
             "priority": 6,
+        },
+        {
+            "operation": "add_agenda_event",
+            "expected_version": 1,
+            "kind": "goal",
+            "title": "Legacy goal rejected",
+            "amount_rp": 50_000,
+            "due_date": today.isoformat(),
         },
     ]
     for idx, payload in enumerate(invalid_mutations):
@@ -636,7 +647,7 @@ def test_boundary_lengths_and_bigint_overflow_return_422_never_500(client: Clien
         {
             "operation": "add_agenda_event",
             "expected_version": 1,
-            "kind": "goal",
+            "kind": "bill",
             "title": "x" * 201,
             "amount_rp": 50_000,
             "due_date": today,

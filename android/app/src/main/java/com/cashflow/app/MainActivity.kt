@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
         pendingNotificationTab.value = if (target == TARGET_TAB_NOTES) {
             LagoonTab.NOTES
         } else {
-            LagoonTab.AGENT
+            LagoonTab.DASHBOARD
         }
     }
 }

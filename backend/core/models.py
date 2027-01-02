@@ -1,13 +1,14 @@
-"""Model PostgreSQL untuk seluruh 10 tabel utama dengan isolasi ketat per user_id."""
+"""Model PostgreSQL untuk seluruh 13 tabel utama dengan isolasi ketat per user_id."""
 
 from __future__ import annotations
 
+import datetime
 import uuid
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 TX_TYPE_CHOICES: tuple[tuple[str, str], ...] = (
     ("income", "Income"),
@@ -16,15 +17,8 @@ TX_TYPE_CHOICES: tuple[tuple[str, str], ...] = (
 EVENT_KIND_CHOICES: tuple[tuple[str, str], ...] = (
     ("bill", "Bill"),
     ("essential", "Essential"),
-    ("goal", "Goal"),
     ("income_fixed", "Fixed Income"),
     ("income_uncertain", "Uncertain Income"),
-)
-RECURRENCE_CHOICES: tuple[tuple[str, str], ...] = (
-    ("none", "None"),
-    ("daily", "Daily"),
-    ("weekly", "Weekly"),
-    ("monthly", "Monthly"),
 )
 RUN_MODE_CHOICES: tuple[tuple[str, str], ...] = (
     ("live", "Live"),
@@ -35,6 +29,10 @@ RUN_STATUS_CHOICES: tuple[tuple[str, str], ...] = (
     ("running", "Running"),
     ("completed", "Completed"),
     ("failed", "Failed"),
+)
+PROPOSAL_TYPE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("plan", "Plan"),
+    ("mutation_draft", "Mutation Draft"),
 )
 PROPOSAL_STATUS_CHOICES: tuple[tuple[str, str], ...] = (
     ("pending", "Pending"),
@@ -47,6 +45,10 @@ DECISION_CHOICES: tuple[tuple[str, str], ...] = (
     ("approve", "Approve"),
     ("reject", "Reject"),
 )
+
+
+def default_repeat_rule() -> dict[str, object]:
+    return {"preset": "none"}
 
 
 class UserManager(BaseUserManager["User"]):
@@ -81,6 +83,7 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     username = models.CharField(max_length=150, unique=True)
+    display_name = models.CharField(max_length=150, blank=True, default="")
     email = models.EmailField(blank=True, default="")
     is_demo = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
@@ -117,7 +120,7 @@ class RefreshToken(models.Model):
 
 
 class AccountProfile(models.Model):
-    """Profil saldo awal, dana cadangan, dan versi optimistik untuk row locking."""
+    """Profil saldo awal, dana cadangan, preferensi agen, dan versi optimistik untuk row locking."""
 
     user = models.OneToOneField(
         User,
@@ -128,6 +131,10 @@ class AccountProfile(models.Model):
     opening_rp = models.BigIntegerField(default=0)
     reserve_rp = models.BigIntegerField(default=0)
     version = models.IntegerField(default=1)
+    use_history = models.BooleanField(default=True)
+    behavior_period_days = models.SmallIntegerField(default=14)
+    ai_consent_granted = models.BooleanField(default=False)
+    ai_consent_updated_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -135,6 +142,44 @@ class AccountProfile(models.Model):
         constraints = [
             models.CheckConstraint(condition=Q(reserve_rp__gte=0), name="chk_profile_reserve_nonneg"),
             models.CheckConstraint(condition=Q(version__gte=1), name="chk_profile_version_min"),
+            models.CheckConstraint(
+                condition=Q(behavior_period_days__in=[7, 14, 30]),
+                name="chk_profile_behavior_period",
+            ),
+        ]
+
+
+class SavingsGoal(models.Model):
+    """Target tabungan kumulatif yang terpisah dari agenda tagihan/pemasukan berulang."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="savings_goals")
+    title = models.CharField(max_length=200)
+    target_rp = models.BigIntegerField()
+    saved_rp = models.BigIntegerField(default=0)
+    due_date = models.DateField()
+    priority = models.SmallIntegerField(default=3)
+    icon = models.CharField(max_length=32, default="target")
+    deferred_until = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "savings_goals"
+        indexes = [
+            models.Index(fields=["user", "due_date"], name="idx_goal_user_due"),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=Q(target_rp__gt=0), name="chk_goal_target_pos"),
+            models.CheckConstraint(condition=Q(saved_rp__gte=0), name="chk_goal_saved_nonneg"),
+            models.CheckConstraint(
+                condition=Q(saved_rp__lte=F("target_rp")),
+                name="chk_goal_saved_lte_target",
+            ),
+            models.CheckConstraint(
+                condition=Q(priority__gte=1) & Q(priority__lte=5),
+                name="chk_goal_priority_range",
+            ),
         ]
 
 
@@ -144,10 +189,19 @@ class Transaction(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="transactions")
     tx_type = models.CharField(max_length=16, choices=TX_TYPE_CHOICES)
+    title = models.CharField(max_length=200, blank=True, default="")
     amount_rp = models.BigIntegerField()
     category = models.CharField(max_length=64, default="general")
     tx_date = models.DateField()
+    tx_time = models.TimeField(default=datetime.time(0, 0))
     note = models.TextField(blank=True, default="")
+    goal = models.ForeignKey(
+        SavingsGoal,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="contribution_transactions",
+    )
     dedup_hash = models.CharField(max_length=64)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -167,7 +221,7 @@ class Transaction(models.Model):
 
 
 class AgendaEvent(models.Model):
-    """Agenda tagihan, kebutuhan, target fleksibel, atau pemasukan terjadwal/tidak pasti."""
+    """Agenda tagihan, kebutuhan, atau pemasukan terjadwal/tidak pasti dengan aturan pengulangan."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="agenda_events")
@@ -176,15 +230,7 @@ class AgendaEvent(models.Model):
     amount_rp = models.BigIntegerField()
     due_date = models.DateField()
     priority = models.SmallIntegerField(default=3)
-    recurrence = models.CharField(max_length=16, choices=RECURRENCE_CHOICES, default="none")
-    # relasi OneToOne unik mencegah realisasi ganda untuk satu item agenda.
-    realized_tx = models.OneToOneField(
-        Transaction,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="realized_agenda_event",
-    )
+    repeat_rule = models.JSONField(default=default_repeat_rule)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -199,13 +245,60 @@ class AgendaEvent(models.Model):
                 name="chk_agenda_priority_range",
             ),
             models.CheckConstraint(
-                condition=Q(kind__in=["bill", "essential", "goal", "income_fixed", "income_uncertain"]),
+                condition=Q(kind__in=["bill", "essential", "income_fixed", "income_uncertain"]),
                 name="chk_agenda_kind_valid",
             ),
-            models.CheckConstraint(
-                condition=Q(recurrence__in=["none", "daily", "weekly", "monthly"]),
-                name="chk_agenda_recurrence_valid",
+        ]
+
+
+class AgendaOccurrenceRealization(models.Model):
+    """Catatan realisasi per tanggal kemunculan agar siklus berulang berikutnya tidak ikut terkunci."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="agenda_realizations")
+    agenda_event = models.ForeignKey(
+        AgendaEvent,
+        on_delete=models.CASCADE,
+        related_name="realizations",
+    )
+    occurrence_date = models.DateField()
+    # relasi OneToOne unik mencegah satu transaksi menandai dua kejadian agenda sekaligus.
+    realized_tx = models.OneToOneField(
+        Transaction,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="realized_occurrence",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "agenda_occurrence_realizations"
+        indexes = [
+            models.Index(fields=["user", "occurrence_date"], name="idx_agenda_real_user_date"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["agenda_event", "occurrence_date"],
+                name="uq_agenda_realization_event_date",
             ),
+        ]
+
+
+class AgentThread(models.Model):
+    """Utas percakapan multi-putaran yang mengelompokkan eksekusi agen berurutan."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="agent_threads")
+    title = models.CharField(max_length=120, blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "agent_threads"
+        indexes = [
+            models.Index(fields=["user", "is_active", "updated_at"], name="idx_thread_user_active"),
         ]
 
 
@@ -214,6 +307,13 @@ class AgentRun(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="agent_runs")
+    thread = models.ForeignKey(
+        AgentThread,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="runs",
+    )
     parent_run = models.ForeignKey(
         "self",
         null=True,
@@ -224,6 +324,7 @@ class AgentRun(models.Model):
     state_version = models.IntegerField()
     goal_text = models.TextField()
     user_constraint = models.TextField(null=True, blank=True)
+    ui_context_json = models.JSONField(default=dict)
     mode = models.CharField(max_length=24, choices=RUN_MODE_CHOICES)
     status = models.CharField(max_length=24, choices=RUN_STATUS_CHOICES, default="queued")
     assistant_message = models.TextField(blank=True, default="")
@@ -251,13 +352,19 @@ class AgentRun(models.Model):
 
 
 class Proposal(models.Model):
-    """Draf opsi keputusan yang harus disetujui secara eksplisit oleh manusia."""
+    """Draf rencana atau mutasi data yang harus disetujui secara eksplisit oleh manusia."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     run = models.ForeignKey(AgentRun, on_delete=models.CASCADE, related_name="proposals")
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="proposals")
     state_version = models.IntegerField()
+    proposal_type = models.CharField(
+        max_length=24,
+        choices=PROPOSAL_TYPE_CHOICES,
+        default="plan",
+    )
     options_json = models.JSONField(default=list)
+    draft_payload_json = models.JSONField(null=True, blank=True)
     status = models.CharField(max_length=16, choices=PROPOSAL_STATUS_CHOICES, default="pending")
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
@@ -269,6 +376,10 @@ class Proposal(models.Model):
             models.Index(fields=["user", "state_version"], name="idx_proposal_user_version"),
         ]
         constraints = [
+            models.CheckConstraint(
+                condition=Q(proposal_type__in=["plan", "mutation_draft"]),
+                name="chk_proposal_type_valid",
+            ),
             models.CheckConstraint(
                 condition=Q(status__in=["pending", "approved", "rejected", "stale", "expired"]),
                 name="chk_proposal_status_valid",
@@ -287,6 +398,7 @@ class SavedPlan(models.Model):
     cap_rp = models.BigIntegerField(null=True, blank=True)
     target_date = models.DateField()
     deferred_goals_json = models.JSONField(default=list)
+    is_active = models.BooleanField(default=True)
     applied_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

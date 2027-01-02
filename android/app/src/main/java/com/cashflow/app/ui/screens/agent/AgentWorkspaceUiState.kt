@@ -1,11 +1,15 @@
 /**
- * State UI untuk Tab Agen: Watchdog, Consent Gate, polling Glass-Box, Digital Twin, dan keputusan.
+ * State UI untuk ruang kerja Agen v2.0: thread multi-turn, Consent Gate sesi,
+ * Glass-Box, Digital Twin, kartu rencana, dan kartu draf mutasi.
  */
 package com.cashflow.app.ui.screens.agent
 
 import com.cashflow.app.core.model.DigitalTwinChartModel
+import com.cashflow.app.core.model.MutationDraftPayloadModel
 import com.cashflow.app.core.model.ProposalOptionModel
+import com.cashflow.app.data.remote.dto.AgentRunDetailResponseDto
 import com.cashflow.app.data.remote.dto.AgentTraceStepDto
+import com.cashflow.app.data.remote.dto.UiContextDto
 
 data class ConsentDraft(
     val goalText: String,
@@ -13,7 +17,8 @@ data class ConsentDraft(
     val purchaseAmountRp: Long? = null,
     val purchaseDate: String? = null,
     val parentRunId: String? = null,
-    val userConstraint: String? = null
+    val userConstraint: String? = null,
+    val uiContext: UiContextDto? = null
 )
 
 data class PendingApprovalConfirmation(
@@ -29,6 +34,9 @@ data class AgentWorkspaceUiState(
     val assistantMessage: String? = null,
     val horizonDays: Int = 14,
     val dismissedWatchdogVersion: Int? = null,
+    val activeThreadId: String? = null,
+    val threadRuns: List<AgentRunDetailResponseDto> = emptyList(),
+    val isLoadingThread: Boolean = false,
     val pendingConsentDraft: ConsentDraft? = null,
     val isRunning: Boolean = false,
     val isFallbackMode: Boolean = false,
@@ -40,7 +48,9 @@ data class AgentWorkspaceUiState(
     val activeChart: DigitalTwinChartModel? = null,
     val activeProposalId: String? = null,
     val activeProposalVersion: Int? = null,
+    val activeProposalType: String = "plan",
     val activeProposalStatus: String? = null,
+    val activeDraftPayload: MutationDraftPayloadModel? = null,
     val options: List<ProposalOptionModel> = emptyList(),
     val selectedOptionId: String? = null,
     val noSafeBreachDate: String? = null,

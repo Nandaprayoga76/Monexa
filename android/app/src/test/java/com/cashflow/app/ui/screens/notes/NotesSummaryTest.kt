@@ -1,5 +1,5 @@
 /**
- * Unit test perhitungan ringkasan dan label total tab Catatan.
+ * Unit test perhitungan ringkasan kategori, label total, dan arus kas bersih tab Catatan.
  */
 package com.cashflow.app.ui.screens.notes
 
@@ -72,6 +72,52 @@ class NotesSummaryTest {
         assertEquals(1, summary.filteredList.size)
         assertEquals(300_000L, summary.totalRp)
         assertEquals(NotesTotalLabelKind.FILTERED, summary.labelKind)
+    }
+
+    @Test
+    fun cashflowSummaryComputesMixedPositiveNet() {
+        val cashflow = computeNotesCashflowSummary(mixedRows)
+
+        assertEquals(300_000L, cashflow.totalIncomeRp)
+        assertEquals(75_000L, cashflow.totalExpenseRp)
+        assertEquals(225_000L, cashflow.netCashflowRp)
+    }
+
+    @Test
+    fun cashflowSummaryHandlesNegativeNet() {
+        val deficitRows = listOf(
+            row(id = "tx-1", title = "Sewa kost", amountRp = 350_000L, category = PreviewCategory.TAGIHAN, isIncome = false),
+            row(id = "tx-2", title = "Uang saku", amountRp = 150_000L, category = PreviewCategory.PEMASUKAN, isIncome = true)
+        )
+
+        val cashflow = computeNotesCashflowSummary(deficitRows)
+
+        assertEquals(150_000L, cashflow.totalIncomeRp)
+        assertEquals(350_000L, cashflow.totalExpenseRp)
+        assertEquals(-200_000L, cashflow.netCashflowRp)
+    }
+
+    @Test
+    fun cashflowSummaryHandlesEmptyList() {
+        val cashflow = computeNotesCashflowSummary(emptyList())
+
+        assertEquals(0L, cashflow.totalIncomeRp)
+        assertEquals(0L, cashflow.totalExpenseRp)
+        assertEquals(0L, cashflow.netCashflowRp)
+    }
+
+    @Test
+    fun searchQueryFiltersCategoryTotalsAndTotal() {
+        val summary = computeNotesSummary(
+            allForDate = mixedRows,
+            typeFilter = TxTypeFilter.ALL,
+            categoryFilter = null,
+            searchQuery = "ojek"
+        )
+
+        assertEquals(1, summary.filteredList.size)
+        assertEquals(25_000L, summary.totalRp)
+        assertEquals(listOf(PreviewCategory.TRANSPORT), summary.categoryTotals.map { it.key })
     }
 
     private fun row(

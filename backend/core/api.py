@@ -16,11 +16,17 @@ from core.auth import (
     rotate_refresh_token,
 )
 from core.errors import ApiError, register_exception_handlers
-from core.orchestrator import get_agent_run_detail, start_agent_run
+from core.orchestrator import (
+    create_new_thread,
+    get_active_thread_detail,
+    get_agent_run_detail,
+    start_agent_run,
+)
 from core.schemas import (
     AgentRunCreateIn,
     AgentRunDetailOut,
     AgentRunStartOut,
+    AgentThreadOut,
     DecisionIn,
     DecisionOut,
     DemoResetOut,
@@ -70,6 +76,7 @@ def login_view(request: HttpRequest, payload: LoginIn) -> dict[str, object]:
         "user": {
             "id": user.id,
             "username": user.username,
+            "display_name": user.display_name,
             "is_demo": user.is_demo,
         },
     }
@@ -83,6 +90,7 @@ def register_view(request: HttpRequest, payload: RegisterIn) -> dict[str, object
         "user": {
             "id": user.id,
             "username": user.username,
+            "display_name": user.display_name,
             "is_demo": user.is_demo,
         },
     }
@@ -96,6 +104,7 @@ def refresh_view(request: HttpRequest, payload: RefreshIn) -> dict[str, object]:
         "user": {
             "id": user.id,
             "username": user.username,
+            "display_name": user.display_name,
             "is_demo": user.is_demo,
         },
     }
@@ -139,6 +148,16 @@ def decision_view(
 ) -> Status[dict[str, object]]:
     status_code, data = execute_decision(request.auth, payload, idempotency_key)
     return Status(status_code, data)
+
+
+@api.get("/agent/threads/active", response=AgentThreadOut, auth=bearer_auth, tags=["agent"])
+def get_active_thread_view(request: HttpRequest) -> dict[str, object]:
+    return get_active_thread_detail(request.auth)
+
+
+@api.post("/agent/threads", response=AgentThreadOut, auth=bearer_auth, tags=["agent"])
+def create_agent_thread_view(request: HttpRequest) -> dict[str, object]:
+    return create_new_thread(request.auth)
 
 
 @api.post("/agent/runs", response=AgentRunStartOut, auth=bearer_auth, tags=["agent"])

@@ -1,5 +1,6 @@
 /**
- * Shell utama 5 tab bergaya Lagoon V2 yang seluruhnya terhubung ke backend REST live dan Spec v1.2.
+ * Shell utama hibrida 5 tab Lagoon v2.0: Dasbor, Catatan, Target, Academy, Kalender,
+ * dock Agen persisten lintas tab dengan ui_context, layar penuh Agen & Profil, dan CRUD penuh.
  */
 package com.cashflow.app.ui.shell
 
@@ -31,8 +32,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,7 +64,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,12 +73,15 @@ import com.cashflow.app.R
 import com.cashflow.app.core.config.AppConfig
 import com.cashflow.app.core.format.DateFormatter
 import com.cashflow.app.core.format.RupiahFormatter
+import com.cashflow.app.core.model.RepeatRuleExpander
 import com.cashflow.app.core.model.computeRiskBadge
 import com.cashflow.app.core.model.parseDigitalTwinChart
 import com.cashflow.app.data.remote.dto.AgendaEventDto
 import com.cashflow.app.data.remote.dto.AgentRunDetailResponseDto
-import com.cashflow.app.data.remote.dto.StateDto
+import com.cashflow.app.data.remote.dto.MutateRequestDto
+import com.cashflow.app.data.remote.dto.SavingsGoalDto
 import com.cashflow.app.data.remote.dto.TransactionDto
+import com.cashflow.app.data.remote.dto.UiContextDto
 import com.cashflow.app.ui.components.LagoonBottomBar
 import com.cashflow.app.ui.components.LagoonHomeHeader
 import com.cashflow.app.ui.components.LagoonNoticeBanner
@@ -86,6 +89,7 @@ import com.cashflow.app.ui.components.LagoonPrimaryButton
 import com.cashflow.app.ui.components.LagoonSecondaryButton
 import com.cashflow.app.ui.components.LagoonTab
 import com.cashflow.app.ui.components.LagoonTopBar
+import com.cashflow.app.ui.components.PersistentAgentDock
 import com.cashflow.app.ui.components.ProfileAvatar
 import com.cashflow.app.ui.preview.GoalIconKind
 import com.cashflow.app.ui.preview.LagoonSampleData
@@ -101,7 +105,13 @@ import com.cashflow.app.ui.screens.agent.ApproveConfirmationDialog
 import com.cashflow.app.ui.screens.agent.ChartDetailsBottomSheet
 import com.cashflow.app.ui.screens.agent.ConsentGateSheet
 import com.cashflow.app.ui.screens.agent.CounterProposalSheet
-import com.cashflow.app.ui.screens.agent.RiskBadgeChip
+import com.cashflow.app.ui.screens.calendar.CalendarAgendaItem
+import com.cashflow.app.ui.screens.calendar.CalendarFilter
+import com.cashflow.app.ui.screens.calendar.CalendarTabScreen
+import com.cashflow.app.ui.screens.dashboard.DashboardBillKpi
+import com.cashflow.app.ui.screens.dashboard.DashboardGoalKpi
+import com.cashflow.app.ui.screens.dashboard.DashboardRecentTx
+import com.cashflow.app.ui.screens.dashboard.DashboardTabScreen
 import com.cashflow.app.ui.screens.goals.GoalsTabScreen
 import com.cashflow.app.ui.screens.goals.LiveGoalItem
 import com.cashflow.app.ui.screens.notes.LiveTransactionRow
@@ -112,7 +122,12 @@ import com.cashflow.app.ui.session.AppSessionViewModel
 import com.cashflow.app.ui.session.SessionStage
 import com.cashflow.app.ui.theme.LagoonColors
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.coroutines.launch
+
+private const val DEMO_DEFICIT_TITLE = "Pinjol"
+private const val DEMO_DEFICIT_AMOUNT_RP = 15_000_000L
+private const val DASHBOARD_BILL_LOOKAHEAD_DAYS = 60L
 
 private fun mapBackendCategory(raw: String, isIncome: Boolean): PreviewCategory {
     if (isIncome) return PreviewCategory.PEMASUKAN
@@ -131,56 +146,75 @@ private fun mapBackendCategory(raw: String, isIncome: Boolean): PreviewCategory 
 private fun TransactionDto.toLiveTransactionRow(): LiveTransactionRow {
     val isIncome = txType.equals("income", ignoreCase = true)
     val parsedDate = runCatching { LocalDate.parse(txDate) }.getOrElse { DateFormatter.todayJakarta() }
-    val titleText = note.ifBlank { category.replaceFirstChar { it.uppercase() } }
+    // Fallback judul transaksi ke category/default, jangan pernah memakai note privat.
+    val displayTitle = title.ifBlank { category.ifBlank { "Transaksi" }.replaceFirstChar { it.uppercase() } }
+    val displayTime = txTime.take(5).takeIf { it.contains(':') && it != "00:00" }
+        ?.replace(':', '.')
+        ?: DateFormatter.formatWibTimeOnly(createdAt)
     return LiveTransactionRow(
         backendId = id,
         createdAtIso = createdAt,
         preview = PreviewTransaction(
             id = id.hashCode(),
-            title = titleText,
+            title = displayTitle,
             amountRp = amountRp,
             category = mapBackendCategory(category, isIncome),
             date = parsedDate,
-            timeWib = DateFormatter.formatWibTimeOnly(createdAt),
+            timeWib = displayTime,
             note = note,
             isIncome = isIncome
         )
     )
 }
 
-private fun AgendaEventDto.toLiveGoalItem(): LiveGoalItem {
+private fun SavingsGoalDto.toLiveGoalItem(todayIso: String): LiveGoalItem {
     val parsedDate = runCatching { LocalDate.parse(dueDate) }.getOrElse { DateFormatter.todayJakarta() }
-    val savedRp = if (realizedTxId != null) amountRp else 0L
-    val kind = when {
-        title.contains("darurat", ignoreCase = true) -> GoalIconKind.SHIELD
-        title.contains("laptop", ignoreCase = true) -> GoalIconKind.LAPTOP
-        else -> GoalIconKind.PLANE
+    val iconKind = when (icon.trim().lowercase()) {
+        "plane", "travel", "liburan" -> GoalIconKind.PLANE
+        "laptop", "device", "gadget" -> GoalIconKind.LAPTOP
+        "shield", "emergency", "darurat" -> GoalIconKind.SHIELD
+        else -> when {
+            title.contains("darurat", ignoreCase = true) -> GoalIconKind.SHIELD
+            title.contains("laptop", ignoreCase = true) -> GoalIconKind.LAPTOP
+            else -> GoalIconKind.PLANE
+        }
     }
     return LiveGoalItem(
         backendId = id,
         priority = priority,
-        isRealized = realizedTxId != null,
+        isRealized = savedRp >= targetRp,
         preview = PreviewGoal(
             id = id.hashCode(),
             title = title,
             savedRp = savedRp,
-            targetRp = amountRp,
+            targetRp = targetRp,
             dueDate = parsedDate,
-            iconKind = kind
-        )
+            iconKind = iconKind
+        ),
+        isDeferred = deferredUntil != null && deferredUntil >= todayIso,
+        deferredUntil = deferredUntil,
+        iconKey = icon
     )
 }
 
+private fun LagoonTab.toUiContextTabName(): String = when (this) {
+    LagoonTab.DASHBOARD -> "dashboard"
+    LagoonTab.NOTES -> "notes"
+    LagoonTab.GOALS -> "goals"
+    LagoonTab.ACADEMY -> "academy"
+    LagoonTab.CALENDAR -> "calendar"
+}
+
 private sealed interface ActiveSheet {
-    data object PurchaseCheck : ActiveSheet
-    data object TransactionForm : ActiveSheet
+    data class TransactionForm(val existing: TransactionDto? = null) : ActiveSheet
     data class TransactionDetail(val row: LiveTransactionRow) : ActiveSheet
     data object FilterSheet : ActiveSheet
     data object DateInfo : ActiveSheet
-    data object AgendaForm : ActiveSheet
-    data class AgendaDetail(val event: AgendaEventDto) : ActiveSheet
+    data class AgendaForm(val existing: AgendaEventDto? = null) : ActiveSheet
+    data class AgendaDetail(val event: AgendaEventDto, val occurrenceDate: String) : ActiveSheet
     data class GoalDetail(val item: LiveGoalItem) : ActiveSheet
-    data object GoalForm : ActiveSheet
+    data class GoalForm(val existing: SavingsGoalDto? = null) : ActiveSheet
+    data class GoalContribute(val item: LiveGoalItem) : ActiveSheet
     data class RunHistoryDetail(val runId: String) : ActiveSheet
     data object ProfileEdit : ActiveSheet
     data object CashSettings : ActiveSheet
@@ -207,7 +241,8 @@ fun LagoonAppShell(
             reminderManager = appContainer.reminderManager,
             currentUsername = { sessionState.username },
             onStateChanged = { horizon -> sessionViewModel.refreshState(horizon) },
-            onUnauthorized = sessionViewModel::handleUnauthorized
+            onUnauthorized = sessionViewModel::handleUnauthorized,
+            onSessionConsentGranted = { sessionViewModel.updateLocalConsent(true) }
         )
     )
     val agentState by agentViewModel.uiState.collectAsStateWithLifecycle()
@@ -216,19 +251,25 @@ fun LagoonAppShell(
     val username = sessionState.username
     val isDemo = sessionState.isDemo
 
-    var selectedTab by remember { mutableStateOf(LagoonTab.AGENT) }
+    var selectedTab by remember { mutableStateOf(LagoonTab.DASHBOARD) }
+    var showProfileScreen by remember { mutableStateOf(false) }
+    var showAgentThread by remember { mutableStateOf(false) }
+    var agentReturnTab by remember { mutableStateOf(LagoonTab.DASHBOARD) }
+
     var dayOffset by remember { mutableIntStateOf(0) }
+    var notesSearchQuery by remember { mutableStateOf("") }
     var selectedTypeFilter by remember { mutableStateOf(TxTypeFilter.ALL) }
     var selectedCategoryFilter by remember { mutableStateOf<PreviewCategory?>(null) }
-    var historyEnabled by remember { mutableStateOf(true) }
-    var periodDays by remember { mutableIntStateOf(14) }
-    var profileName by remember(username) {
-        mutableStateOf(username.ifBlank { LagoonSampleData.PROFILE_NAME })
-    }
+
+    var displayedMonth by remember { mutableStateOf(YearMonth.from(DateFormatter.todayJakarta())) }
+    var selectedCalendarDate by remember { mutableStateOf<LocalDate?>(null) }
+    var calendarFilter by remember { mutableStateOf(CalendarFilter.ALL) }
+
     var bookmarked by remember { mutableStateOf(false) }
     var completedLessonIds by remember { mutableStateOf(setOf(0)) }
     var activeLesson by remember { mutableStateOf<PreviewLesson?>(null) }
     var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
+    var showRevokeConsentDialog by remember { mutableStateOf(false) }
     var reminderRefreshKey by remember { mutableIntStateOf(0) }
 
     var lastFocusedTxId by remember { mutableStateOf<String?>(null) }
@@ -238,9 +279,11 @@ fun LagoonAppShell(
     var runDetail by remember { mutableStateOf<AgentRunDetailResponseDto?>(null) }
     var runDetailError by remember { mutableStateOf<String?>(null) }
 
+    val dashboardScrollState = rememberScrollState()
     val notesScrollState = rememberScrollState()
     val goalsScrollState = rememberScrollState()
     val academyScrollState = rememberScrollState()
+    val calendarScrollState = rememberScrollState()
     val profileScrollState = rememberScrollState()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -254,15 +297,28 @@ fun LagoonAppShell(
         }
     }
 
+    LaunchedEffect(Unit) {
+        agentViewModel.loadActiveThread()
+    }
+
     LaunchedEffect(notificationTab) {
         if (notificationTab != null) {
+            showAgentThread = false
+            showProfileScreen = false
             selectedTab = notificationTab
             onConsumeNotificationTab()
         }
     }
 
-    BackHandler(enabled = selectedTab != LagoonTab.AGENT && activeSheet == null && activeLesson == null) {
-        selectedTab = LagoonTab.AGENT
+    BackHandler(enabled = showAgentThread && activeSheet == null && activeLesson == null) {
+        showAgentThread = false
+        selectedTab = agentReturnTab
+    }
+    BackHandler(enabled = !showAgentThread && showProfileScreen && activeSheet == null && activeLesson == null) {
+        showProfileScreen = false
+    }
+    BackHandler(enabled = !showAgentThread && !showProfileScreen && selectedTab != LagoonTab.DASHBOARD && activeSheet == null && activeLesson == null) {
+        selectedTab = LagoonTab.DASHBOARD
     }
 
     LaunchedEffect(sessionState.statusBanner) {
@@ -283,8 +339,8 @@ fun LagoonAppShell(
 
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
-        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars =
-            selectedTab != LagoonTab.AGENT
+        val isDarkGradientHeader = !showAgentThread && !showProfileScreen && selectedTab == LagoonTab.DASHBOARD
+        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDarkGradientHeader
     }
 
     val today = remember(liveState?.today) {
@@ -292,24 +348,131 @@ fun LagoonAppShell(
             ?: DateFormatter.todayJakarta()
     }
     val todayIso = DateFormatter.toApiDate(today)
-    val selectedDate = today.plusDays(dayOffset.toLong())
-    val mappedTransactions = remember(liveState?.transactions) {
+    val selectedNotesDate = today.plusDays(dayOffset.toLong())
+
+    val displayName = sessionState.displayName
+        .ifBlank { liveState?.user?.displayName.orEmpty() }
+        .ifBlank { username.ifBlank { LagoonSampleData.PROFILE_NAME } }
+    val firstName = displayName.trim().substringBefore(' ')
+    val preferences = liveState?.preferences
+    val historyEnabled = preferences?.useHistory ?: true
+    val periodDays = preferences?.behaviorPeriodDays ?: 14
+    val aiConsentGranted = preferences?.aiConsentGranted ?: false
+
+    val txDtosById = remember(liveState?.transactions) {
+        liveState?.transactions?.associateBy { it.id } ?: emptyMap()
+    }
+    val goalDtosById = remember(liveState?.savingsGoals) {
+        liveState?.savingsGoals?.associateBy { it.id } ?: emptyMap()
+    }
+    val agendaDtosById = remember(liveState?.agendaEvents) {
+        liveState?.agendaEvents?.associateBy { it.id } ?: emptyMap()
+    }
+
+    val allMappedTransactions = remember(liveState?.transactions) {
         liveState?.transactions?.map { it.toLiveTransactionRow() } ?: emptyList()
     }
-    val visibleTransactions = remember(mappedTransactions, selectedDate) {
-        mappedTransactions.filter { it.preview.date == selectedDate }
+    val txFocusRequesters = remember(allMappedTransactions.map { it.backendId }) {
+        allMappedTransactions.associate { it.backendId to FocusRequester() }
     }
-    val txFocusRequesters = remember(visibleTransactions.map { it.backendId }) {
-        visibleTransactions.associate { it.backendId to FocusRequester() }
-    }
-    val upcomingAgenda = remember(liveState?.agendaEvents) {
-        liveState?.agendaEvents?.filter { it.kind != "goal" } ?: emptyList()
-    }
-    val mappedGoals = remember(liveState?.agendaEvents) {
-        liveState?.agendaEvents?.filter { it.kind == "goal" }?.map { it.toLiveGoalItem() } ?: emptyList()
+    val mappedGoals = remember(liveState?.savingsGoals, todayIso) {
+        liveState?.savingsGoals?.map { it.toLiveGoalItem(todayIso) } ?: emptyList()
     }
     val goalFocusRequesters = remember(mappedGoals.map { it.backendId }) {
         mappedGoals.associate { it.backendId to FocusRequester() }
+    }
+    val calendarItems = remember(liveState?.agendaEvents) {
+        liveState?.agendaEvents?.map { ev ->
+            CalendarAgendaItem(
+                eventId = ev.id,
+                title = ev.title,
+                kind = ev.kind,
+                amountRp = ev.amountRp,
+                priority = ev.priority,
+                dueDateIso = ev.dueDate,
+                repeatRule = ev.repeatRule.toModel(),
+                realizedDates = ev.realizedDates.toSet()
+            )
+        } ?: emptyList()
+    }
+    val demoDeficitEvent = remember(liveState?.agendaEvents) {
+        liveState?.agendaEvents?.firstOrNull {
+            it.kind == "bill" &&
+                it.title.equals(DEMO_DEFICIT_TITLE, ignoreCase = true) &&
+                it.amountRp == DEMO_DEFICIT_AMOUNT_RP
+        }
+    }
+
+    val netCashflowRp = remember(liveState?.transactions) {
+        val txs = liveState?.transactions ?: return@remember 0L
+        var income = 0L
+        var expense = 0L
+        txs.forEach { tx ->
+            if (tx.txType.equals("income", ignoreCase = true)) income += tx.amountRp else expense += tx.amountRp
+        }
+        income - expense
+    }
+    val nextBillKpi = remember(calendarItems, today) {
+        calendarItems
+            .filter { it.kind == "bill" || it.kind == "essential" }
+            .mapNotNull { item ->
+                val start = runCatching { LocalDate.parse(item.dueDateIso) }.getOrNull() ?: return@mapNotNull null
+                RepeatRuleExpander.nextRelevantOccurrence(
+                    eventId = item.eventId,
+                    title = item.title,
+                    kind = item.kind,
+                    amountRp = item.amountRp,
+                    priority = item.priority,
+                    startDate = start,
+                    repeatRule = item.repeatRule,
+                    realizedDates = item.realizedDates,
+                    today = today,
+                    lookaheadDays = DASHBOARD_BILL_LOOKAHEAD_DAYS
+                )?.takeIf { !it.isRealized }
+            }
+            .minByOrNull { it.occurrenceDate }
+            ?.let { occ ->
+                DashboardBillKpi(
+                    eventId = occ.eventId,
+                    title = occ.title,
+                    amountRp = occ.amountRp,
+                    dueDateIso = DateFormatter.toApiDate(occ.occurrenceDate)
+                )
+            }
+    }
+    val topGoalKpi = remember(mappedGoals) {
+        mappedGoals
+            .sortedWith(compareBy<LiveGoalItem> { it.isRealized }.thenByDescending { it.priority })
+            .firstOrNull()
+            ?.let { item ->
+                DashboardGoalKpi(
+                    goalId = item.backendId,
+                    title = item.preview.title,
+                    savedRp = item.preview.savedRp,
+                    targetRp = item.preview.targetRp,
+                    progressPercent = item.preview.progressPercent
+                )
+            }
+    }
+    val recentTransactionsKpi = remember(liveState?.transactions) {
+        (liveState?.transactions ?: emptyList())
+            .sortedWith(
+                compareByDescending<TransactionDto> { it.txDate }
+                    .thenByDescending { it.txTime }
+                    .thenByDescending { it.createdAt }
+            )
+            .take(3)
+            .map { dto ->
+                val isIncome = dto.txType.equals("income", ignoreCase = true)
+                DashboardRecentTx(
+                    txId = dto.id,
+                    title = dto.title.ifBlank { dto.category.ifBlank { "Transaksi" }.replaceFirstChar { it.uppercase() } },
+                    category = dto.category.replaceFirstChar { it.uppercase() },
+                    dateLabel = DateFormatter.formatDisplay(dto.txDate),
+                    amountRp = dto.amountRp,
+                    isIncome = isIncome
+                )
+            }
     }
     val recentRunIds = remember(liveState?.pendingRunId, agentState.activeRunId, username) {
         buildList {
@@ -328,6 +491,7 @@ fun LagoonAppShell(
     )
     val showWatchdog = liveState?.watchdogAlert != null &&
         agentState.dismissedWatchdogVersion != liveState.version
+    val hasDockAlert = liveState?.watchdogAlert != null || agentState.activeProposalId != null
 
     val lessons = remember { LagoonSampleData.lessons() }
     val reminderLabel = remember(reminderRefreshKey) {
@@ -344,12 +508,44 @@ fun LagoonAppShell(
             (if (liveState?.watchdogAlert != null) 1 else 0)
     }
     val liveBalanceRp = liveState?.actualBalanceRp ?: 0L
-    val liveAgendaSummary = remember(liveState?.agendaEvents, liveState?.watchdogAlert, liveState?.reserveRp, liveState?.version) {
-        when {
-            liveState?.watchdogAlert != null -> liveState.watchdogAlert.message
-            liveState != null -> "Cadangan minimum ${RupiahFormatter.format(liveState.reserveRp)} · ${liveState.agendaEvents.size} agenda aktif · v${liveState.version}."
-            else -> "Tarik atau tekan muat ulang untuk menyinkronkan status terbaru."
+
+    fun buildCurrentUiContext(
+        overrideEntityType: String? = null,
+        overrideEntityId: String? = null
+    ): UiContextDto {
+        val activeTabName = if (showProfileScreen) "profile" else selectedTab.toUiContextTabName()
+        val ctxDate = if (selectedTab == LagoonTab.CALENDAR && selectedCalendarDate != null) {
+            DateFormatter.toApiDate(selectedCalendarDate!!)
+        } else {
+            todayIso
         }
+        val (entityType, entityId) = when {
+            overrideEntityType != null && overrideEntityId != null -> overrideEntityType to overrideEntityId
+            activeSheet is ActiveSheet.GoalDetail -> "goal" to (activeSheet as ActiveSheet.GoalDetail).item.backendId
+            activeSheet is ActiveSheet.TransactionDetail -> "transaction" to (activeSheet as ActiveSheet.TransactionDetail).row.backendId
+            activeSheet is ActiveSheet.AgendaDetail -> "agenda_event" to (activeSheet as ActiveSheet.AgendaDetail).event.id
+            else -> null to null
+        }
+        return UiContextDto(
+            activeTab = activeTabName,
+            selectedDate = ctxDate,
+            focusedEntityType = entityType,
+            focusedEntityId = entityId
+        )
+    }
+
+    fun openAgentThreadScreen(fromTab: LagoonTab = selectedTab) {
+        if (!showAgentThread) {
+            agentReturnTab = fromTab
+            showAgentThread = true
+            agentViewModel.loadActiveThread(preserveActiveRun = true)
+        }
+    }
+
+    fun submitFromDock() {
+        val uiCtx = buildCurrentUiContext()
+        openAgentThreadScreen(selectedTab)
+        agentViewModel.submitComposer(liveState, uiCtx)
     }
 
     fun dismissSheetWithFocusRestore() {
@@ -387,204 +583,406 @@ fun LagoonAppShell(
             .fillMaxSize()
             .background(LagoonColors.Background)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            when (selectedTab) {
-                LagoonTab.AGENT -> LagoonHomeHeader(
-                    firstName = if (username.isBlank()) "" else profileName.substringBefore(' '),
-                    isDemo = isDemo,
-                    demoBadgeLabel = stringResource(R.string.demo_badge_label),
-                    onProfileClick = { selectedTab = LagoonTab.PROFILE }
-                )
-                LagoonTab.NOTES -> LagoonTopBar(
-                    title = LagoonTab.NOTES.label,
-                    trailingAction = {
-                        RoundAddButton("Tambah transaksi") { activeSheet = ActiveSheet.TransactionForm }
-                    }
-                )
-                LagoonTab.GOALS -> LagoonTopBar(
-                    title = LagoonTab.GOALS.label,
-                    trailingAction = {
-                        RoundAddButton("Tambah target") { activeSheet = ActiveSheet.GoalForm }
-                    }
-                )
-                LagoonTab.ACADEMY -> LagoonTopBar(
-                    title = LagoonTab.ACADEMY.label,
-                    trailingAction = {
-                        IconButton(
-                            onClick = {
-                                bookmarked = !bookmarked
-                                showToast(if (bookmarked) "Pelajaran ditandai" else "Penanda dihapus")
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(if (bookmarked) LagoonColors.NavActivePill else Color.Transparent)
-                        ) {
-                            Icon(
-                                imageVector = if (bookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = "Tandai pelajaran",
-                                tint = LagoonColors.Ink
-                            )
-                        }
-                    }
-                )
-                LagoonTab.PROFILE -> LagoonTopBar(
-                    title = LagoonTab.PROFILE.label,
-                    trailingAction = {
-                        IconButton(
-                            onClick = { activeSheet = ActiveSheet.ProfileEdit },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Outlined.Edit, contentDescription = "Edit profil", tint = LagoonColors.Ink)
-                        }
-                    }
+        when {
+            showAgentThread -> {
+                AgentTabScreen(
+                    workspaceState = agentState,
+                    firstName = firstName,
+                    riskBadge = riskBadge,
+                    agendaEvents = liveState?.agendaEvents ?: emptyList(),
+                    savingsGoals = liveState?.savingsGoals ?: emptyList(),
+                    isOffline = sessionState.isOffline,
+                    lastSyncedWib = sessionState.lastSyncedWib,
+                    onBack = {
+                        showAgentThread = false
+                        selectedTab = agentReturnTab
+                    },
+                    onNewChat = agentViewModel::startNewThread,
+                    onAiStatusClick = { activeSheet = ActiveSheet.PrivacyInfo },
+                    onComposerTextChange = agentViewModel::onComposerTextChange,
+                    onSendQuestion = {
+                        agentViewModel.submitComposer(liveState, buildCurrentUiContext())
+                    },
+                    onSelectHorizon = agentViewModel::selectHorizon,
+                    onOpenChartDetails = agentViewModel::openChartDetails,
+                    onSelectOption = agentViewModel::selectOption,
+                    onApproveOption = agentViewModel::requestApproveConfirmation,
+                    onApproveDraft = { agentViewModel.approveMutationDraft(liveState) },
+                    onRejectProposal = { agentViewModel.rejectProposal(liveState) },
+                    onOpenCounterSheet = agentViewModel::openCounterSheet,
+                    onRecalculateStale = { agentViewModel.recalculateAfterStale(liveState) }
                 )
             }
 
-            Box(modifier = Modifier.weight(1f)) {
-                when (selectedTab) {
-                    LagoonTab.AGENT -> AgentTabScreen(
-                        workspaceState = agentState,
-                        headlineAmountRp = liveBalanceRp,
-                        summaryText = liveAgendaSummary,
-                        riskBadge = riskBadge,
-                        baselineChart = baselineChart,
-                        watchdogAlert = liveState?.watchdogAlert,
-                        showWatchdog = showWatchdog,
-                        agendaEvents = liveState?.agendaEvents ?: emptyList(),
-                        isOffline = sessionState.isOffline,
-                        lastSyncedWib = sessionState.lastSyncedWib,
-                        onComposerTextChange = agentViewModel::onComposerTextChange,
-                        onSendQuestion = { agentViewModel.submitComposer(liveState) },
-                        onOpenPurchaseCheck = { activeSheet = ActiveSheet.PurchaseCheck },
-                        onOpenTransactionForm = { activeSheet = ActiveSheet.TransactionForm },
-                        onWatchdogSolve = {
-                            if (liveState != null) agentViewModel.openConsentForWatchdog(liveState)
-                        },
-                        onWatchdogDismiss = {
-                            if (liveState != null) agentViewModel.dismissWatchdogForVersion(liveState.version)
-                        },
-                        onSelectHorizon = agentViewModel::selectHorizon,
-                        onOpenChartDetails = agentViewModel::openChartDetails,
-                        onSelectOption = agentViewModel::selectOption,
-                        onApproveOption = agentViewModel::requestApproveConfirmation,
-                        onRejectProposal = { agentViewModel.rejectProposal(liveState) },
-                        onOpenCounterSheet = agentViewModel::openCounterSheet,
-                        onRecalculateStale = agentViewModel::recalculateAfterStale,
-                        topContent = {
-                            LiveStateStrip(
-                                liveState = liveState,
-                                riskBadge = riskBadge,
-                                isLoading = sessionState.isLoadingState,
-                                errorMessage = sessionState.stateError,
-                                onRefresh = { sessionViewModel.refreshState(agentState.horizonDays) }
-                            )
+            showProfileScreen -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    LagoonTopBar(
+                        title = stringResource(R.string.nav_profil),
+                        onBackClick = { showProfileScreen = false },
+                        trailingAction = {
+                            IconButton(
+                                onClick = { activeSheet = ActiveSheet.ProfileEdit },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = stringResource(R.string.profile_edit_title),
+                                    tint = LagoonColors.Ink
+                                )
+                            }
                         }
                     )
-                    LagoonTab.NOTES -> NotesTabScreen(
-                        selectedDate = selectedDate,
-                        allTransactionsForDate = visibleTransactions,
-                        selectedTypeFilter = selectedTypeFilter,
-                        selectedCategoryFilter = selectedCategoryFilter,
-                        upcomingAgenda = upcomingAgenda,
-                        savedPlans = liveState?.savedPlans ?: emptyList(),
-                        recentRunIds = recentRunIds,
-                        scrollState = notesScrollState,
-                        rowFocusRequesters = txFocusRequesters,
-                        onPreviousDay = { dayOffset -= 1; selectedCategoryFilter = null },
-                        onNextDay = { dayOffset += 1; selectedCategoryFilter = null },
-                        onOpenDatePicker = { activeSheet = ActiveSheet.DateInfo },
-                        onSelectTypeFilter = { selectedTypeFilter = it },
-                        onToggleCategoryFilter = { category ->
-                            selectedCategoryFilter = if (selectedCategoryFilter == category) null else category
-                        },
-                        onClearFilter = {
-                            selectedTypeFilter = TxTypeFilter.ALL
-                            selectedCategoryFilter = null
-                        },
-                        onOpenFilterSheet = { activeSheet = ActiveSheet.FilterSheet },
-                        onTransactionClick = { row ->
-                            lastFocusedTxId = row.backendId
-                            activeSheet = ActiveSheet.TransactionDetail(row)
-                        },
-                        onAddTransactionClick = { activeSheet = ActiveSheet.TransactionForm },
-                        onAddAgendaClick = { activeSheet = ActiveSheet.AgendaForm },
-                        onAgendaClick = { ev -> activeSheet = ActiveSheet.AgendaDetail(ev) },
-                        onRunHistoryClick = ::openRunHistory
-                    )
-                    LagoonTab.GOALS -> GoalsTabScreen(
-                        goals = mappedGoals,
-                        scrollState = goalsScrollState,
-                        rowFocusRequesters = goalFocusRequesters,
-                        onGoalClick = { item ->
-                            lastFocusedGoalId = item.backendId
-                            activeSheet = ActiveSheet.GoalDetail(item)
-                        },
-                        onAddGoalClick = { activeSheet = ActiveSheet.GoalForm }
-                    )
-                    LagoonTab.ACADEMY -> AcademyTabScreen(
-                        lessons = lessons,
-                        completedLessonIds = completedLessonIds,
-                        scrollState = academyScrollState,
-                        onLessonClick = { activeLesson = it },
-                        onPracticeWithAgent = {
-                            // Draf saja di composer Tab Agen (0 panggilan AI).
-                            agentViewModel.onComposerTextChange("Bisa belanja Rp200.000 hari ini?")
-                            selectedTab = LagoonTab.AGENT
-                        }
-                    )
-                    LagoonTab.PROFILE -> ProfileTabScreen(
-                        profileName = profileName,
+                    ProfileTabScreen(
+                        profileName = displayName,
                         isDemo = isDemo,
                         reminderStatusLabel = reminderLabel,
                         notificationCount = notificationCount,
                         historyEnabled = historyEnabled,
                         periodDays = periodDays,
                         scrollState = profileScrollState,
+                        username = username,
+                        aiConsentGranted = aiConsentGranted,
+                        onToggleAiConsent = {
+                            if (liveState != null) {
+                                if (aiConsentGranted) {
+                                    showRevokeConsentDialog = true
+                                } else {
+                                    sessionViewModel.executeMutation(
+                                        MutateRequestDto(
+                                            operation = "update_profile",
+                                            expectedVersion = liveState.version,
+                                            aiConsentGranted = true
+                                        ),
+                                        "Izin ${AppConfig.CLOUD_AI_LABEL} diaktifkan."
+                                    ) { res ->
+                                        if (res.isSuccess) sessionViewModel.updateLocalConsent(true)
+                                    }
+                                }
+                            }
+                        },
+                        deficitModeActive = demoDeficitEvent != null,
+                        onToggleDeficitMode = if (isDemo) {
+                            {
+                                if (liveState != null) {
+                                    val existingDeficit = demoDeficitEvent
+                                    if (existingDeficit == null) {
+                                        sessionViewModel.executeMutation(
+                                            MutateRequestDto(
+                                                operation = "add_agenda_event",
+                                                expectedVersion = liveState.version,
+                                                kind = "bill",
+                                                title = DEMO_DEFICIT_TITLE,
+                                                amountRp = DEMO_DEFICIT_AMOUNT_RP,
+                                                dueDate = DateFormatter.toApiDate(today.plusDays(1)),
+                                                priority = 5
+                                            ),
+                                            "Simulasi Mode Defisit diaktifkan."
+                                        )
+                                    } else {
+                                        sessionViewModel.executeMutation(
+                                            MutateRequestDto(
+                                                operation = "delete_agenda_event",
+                                                expectedVersion = liveState.version,
+                                                agendaEventId = existingDeficit.id
+                                            ),
+                                            "Simulasi Mode Defisit dinonaktifkan."
+                                        )
+                                    }
+                                }
+                            }
+                        } else null,
+                        reserveSummaryLabel = liveState?.let { RupiahFormatter.format(it.reserveRp) },
                         onOpenCashSettings = { activeSheet = ActiveSheet.CashSettings },
                         onOpenCategories = { activeSheet = ActiveSheet.Categories },
                         onOpenReminder = { activeSheet = ActiveSheet.Reminder },
                         onOpenNotifications = { activeSheet = ActiveSheet.Notifications },
                         onToggleHistory = {
-                            historyEnabled = !historyEnabled
-                            showToast(if (historyEnabled) "Personalisasi aktif" else "Personalisasi nonaktif")
+                            if (liveState != null) {
+                                val nextVal = !historyEnabled
+                                sessionViewModel.executeMutation(
+                                    MutateRequestDto(
+                                        operation = "update_profile",
+                                        expectedVersion = liveState.version,
+                                        useHistory = nextVal
+                                    ),
+                                    if (nextVal) "Personalisasi riwayat aktif." else "Personalisasi riwayat nonaktif."
+                                )
+                            }
                         },
                         onOpenPeriod = { activeSheet = ActiveSheet.Period },
                         onOpenPrivacy = { activeSheet = ActiveSheet.PrivacyInfo },
                         onOpenResetDemo = { activeSheet = ActiveSheet.ResetDemo },
-                        onLogout = sessionViewModel::logout
+                        onLogout = sessionViewModel::logout,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            LagoonBottomBar(
-                selectedTab = selectedTab,
-                onSelectTab = { tapped ->
-                    if (tapped == selectedTab) {
-                        scope.launch {
-                            when (tapped) {
-                                LagoonTab.NOTES -> notesScrollState.animateScrollTo(0)
-                                LagoonTab.GOALS -> goalsScrollState.animateScrollTo(0)
-                                LagoonTab.ACADEMY -> academyScrollState.animateScrollTo(0)
-                                LagoonTab.PROFILE -> profileScrollState.animateScrollTo(0)
-                                LagoonTab.AGENT -> Unit
+            else -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    when (selectedTab) {
+                        LagoonTab.DASHBOARD -> LagoonHomeHeader(
+                            firstName = firstName,
+                            isDemo = isDemo,
+                            demoBadgeLabel = stringResource(R.string.demo_badge_label),
+                            onProfileClick = { showProfileScreen = true }
+                        )
+                        LagoonTab.NOTES -> LagoonTopBar(
+                            title = LagoonTab.NOTES.label,
+                            trailingAction = {
+                                RoundAddButton("Tambah transaksi") {
+                                    activeSheet = ActiveSheet.TransactionForm(null)
+                                }
+                            }
+                        )
+                        LagoonTab.GOALS -> LagoonTopBar(
+                            title = LagoonTab.GOALS.label,
+                            trailingAction = {
+                                RoundAddButton("Tambah target") {
+                                    activeSheet = ActiveSheet.GoalForm(null)
+                                }
+                            }
+                        )
+                        LagoonTab.ACADEMY -> LagoonTopBar(
+                            title = LagoonTab.ACADEMY.label,
+                            trailingAction = {
+                                IconButton(
+                                    onClick = {
+                                        bookmarked = !bookmarked
+                                        showToast(if (bookmarked) "Pelajaran ditandai" else "Penanda dihapus")
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(if (bookmarked) LagoonColors.NavActivePill else Color.Transparent)
+                                ) {
+                                    Icon(
+                                        imageVector = if (bookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                        contentDescription = "Tandai pelajaran",
+                                        tint = LagoonColors.Ink
+                                    )
+                                }
+                            }
+                        )
+                        LagoonTab.CALENDAR -> LagoonTopBar(
+                            title = LagoonTab.CALENDAR.label,
+                            trailingAction = {
+                                RoundAddButton("Tambah agenda") {
+                                    activeSheet = ActiveSheet.AgendaForm(null)
+                                }
+                            }
+                        )
+                    }
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (selectedTab) {
+                            LagoonTab.DASHBOARD -> DashboardTabScreen(
+                                wibDateLabel = DateFormatter.formatDisplay(todayIso),
+                                actualBalanceRp = liveBalanceRp,
+                                safeToSpendRp = liveState?.safeToSpendRp ?: 0L,
+                                netCashflowRp = netCashflowRp,
+                                showDeficitBanner = showWatchdog,
+                                alertMessage = liveState?.watchdogAlert?.message.orEmpty(),
+                                nextBill = nextBillKpi,
+                                topGoal = topGoalKpi,
+                                recentTransactions = recentTransactionsKpi,
+                                onDeficitAction = {
+                                    if (liveState != null) {
+                                        val ctx = buildCurrentUiContext()
+                                        openAgentThreadScreen(LagoonTab.DASHBOARD)
+                                        agentViewModel.openConsentForWatchdog(liveState, ctx)
+                                    }
+                                },
+                                onDismissDeficit = {
+                                    if (liveState != null) {
+                                        agentViewModel.dismissWatchdogForVersion(liveState.version)
+                                    }
+                                },
+                                onBalanceClick = { activeSheet = ActiveSheet.CashSettings },
+                                onBillsClick = { selectedTab = LagoonTab.CALENDAR },
+                                onGoalsClick = { selectedTab = LagoonTab.GOALS },
+                                onSeeAllTransactions = { selectedTab = LagoonTab.NOTES },
+                                onTransactionClick = { recent ->
+                                    val row = allMappedTransactions.firstOrNull { it.backendId == recent.txId }
+                                    if (row != null) {
+                                        lastFocusedTxId = row.backendId
+                                        activeSheet = ActiveSheet.TransactionDetail(row)
+                                    }
+                                },
+                                scrollState = dashboardScrollState
+                            )
+                            LagoonTab.NOTES -> NotesTabScreen(
+                                selectedDate = selectedNotesDate,
+                                allTransactionsForDate = allMappedTransactions,
+                                selectedTypeFilter = selectedTypeFilter,
+                                selectedCategoryFilter = selectedCategoryFilter,
+                                upcomingAgenda = liveState?.agendaEvents ?: emptyList(),
+                                savedPlans = liveState?.savedPlans ?: emptyList(),
+                                recentRunIds = recentRunIds,
+                                scrollState = notesScrollState,
+                                rowFocusRequesters = txFocusRequesters,
+                                searchQuery = notesSearchQuery,
+                                onSearchQueryChange = { notesSearchQuery = it },
+                                groupByDate = true,
+                                onPreviousDay = { dayOffset -= 1; selectedCategoryFilter = null },
+                                onNextDay = { dayOffset += 1; selectedCategoryFilter = null },
+                                onOpenDatePicker = { activeSheet = ActiveSheet.DateInfo },
+                                onSelectTypeFilter = { selectedTypeFilter = it },
+                                onToggleCategoryFilter = { category ->
+                                    selectedCategoryFilter = if (selectedCategoryFilter == category) null else category
+                                },
+                                onClearFilter = {
+                                    selectedTypeFilter = TxTypeFilter.ALL
+                                    selectedCategoryFilter = null
+                                    notesSearchQuery = ""
+                                },
+                                onOpenFilterSheet = { activeSheet = ActiveSheet.FilterSheet },
+                                onTransactionClick = { row ->
+                                    lastFocusedTxId = row.backendId
+                                    activeSheet = ActiveSheet.TransactionDetail(row)
+                                },
+                                onAddTransactionClick = { activeSheet = ActiveSheet.TransactionForm(null) },
+                                onAddAgendaClick = { activeSheet = ActiveSheet.AgendaForm(null) },
+                                onAgendaClick = { ev, occDate ->
+                                    activeSheet = ActiveSheet.AgendaDetail(event = ev, occurrenceDate = occDate)
+                                },
+                                onRunHistoryClick = ::openRunHistory,
+                                todayDate = today
+                            )
+                            LagoonTab.GOALS -> GoalsTabScreen(
+                                goals = mappedGoals,
+                                scrollState = goalsScrollState,
+                                rowFocusRequesters = goalFocusRequesters,
+                                onGoalClick = { item ->
+                                    lastFocusedGoalId = item.backendId
+                                    activeSheet = ActiveSheet.GoalDetail(item)
+                                },
+                                onAddGoalClick = { activeSheet = ActiveSheet.GoalForm(null) },
+                                onContributeGoalClick = { item ->
+                                    activeSheet = ActiveSheet.GoalContribute(item)
+                                }
+                            )
+                            LagoonTab.ACADEMY -> AcademyTabScreen(
+                                lessons = lessons,
+                                completedLessonIds = completedLessonIds,
+                                scrollState = academyScrollState,
+                                onLessonClick = { activeLesson = it },
+                                onPracticeWithAgent = {
+                                    // Draf saja di komposer Agen persisten (0 panggilan AI).
+                                    agentViewModel.onComposerTextChange("Bisa belanja Rp200.000 hari ini?")
+                                    showToast("Draf dimasukkan ke komposer Agen.")
+                                }
+                            )
+                            LagoonTab.CALENDAR -> CalendarTabScreen(
+                                displayedMonth = displayedMonth,
+                                selectedDate = selectedCalendarDate,
+                                filter = calendarFilter,
+                                agendaItems = calendarItems,
+                                todayDate = today,
+                                scrollState = calendarScrollState,
+                                onPreviousMonth = { displayedMonth = displayedMonth.minusMonths(1) },
+                                onNextMonth = { displayedMonth = displayedMonth.plusMonths(1) },
+                                onSelectDate = { selectedCalendarDate = it },
+                                onSelectFilter = { calendarFilter = it },
+                                onOccurrenceClick = { occ ->
+                                    val dto = agendaDtosById[occ.eventId]
+                                    if (dto != null) {
+                                        activeSheet = ActiveSheet.AgendaDetail(
+                                            event = dto,
+                                            occurrenceDate = DateFormatter.toApiDate(occ.occurrenceDate)
+                                        )
+                                    }
+                                },
+                                onAddAgendaClick = { activeSheet = ActiveSheet.AgendaForm(null) }
+                            )
+                        }
+                    }
+
+                    PersistentAgentDock(
+                        composerText = agentState.composerText,
+                        onComposerTextChange = agentViewModel::onComposerTextChange,
+                        onSubmit = ::submitFromDock,
+                        onOpenAgent = { openAgentThreadScreen(selectedTab) },
+                        onAiStatusClick = { activeSheet = ActiveSheet.PrivacyInfo },
+                        hasAlert = hasDockAlert,
+                        isRunning = agentState.isRunning
+                    )
+
+                    LagoonBottomBar(
+                        selectedTab = selectedTab,
+                        onSelectTab = { tapped ->
+                            if (tapped == selectedTab) {
+                                scope.launch {
+                                    when (tapped) {
+                                        LagoonTab.DASHBOARD -> dashboardScrollState.animateScrollTo(0)
+                                        LagoonTab.NOTES -> notesScrollState.animateScrollTo(0)
+                                        LagoonTab.GOALS -> goalsScrollState.animateScrollTo(0)
+                                        LagoonTab.ACADEMY -> academyScrollState.animateScrollTo(0)
+                                        LagoonTab.CALENDAR -> calendarScrollState.animateScrollTo(0)
+                                    }
+                                }
+                            } else {
+                                selectedTab = tapped
                             }
                         }
-                    } else {
-                        selectedTab = tapped
-                    }
+                    )
                 }
-            )
+            }
         }
 
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp, vertical = 92.dp)
+                .padding(horizontal = 20.dp, vertical = if (showAgentThread || showProfileScreen) 92.dp else 168.dp)
         )
 
-        // Gerbang Persetujuan C01 (strictly 2 tombol: Izinkan / Batal).
+        if (showRevokeConsentDialog && liveState != null) {
+            AlertDialog(
+                onDismissRequest = { showRevokeConsentDialog = false },
+                containerColor = LagoonColors.ElevatedSurface,
+                title = {
+                    Text(
+                        text = "Cabut izin ${AppConfig.CLOUD_AI_LABEL}?",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = LagoonColors.Ink
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Analisis AI berikutnya akan meminta persetujuanmu kembali sebelum mengirim ringkasan ter-samarkan.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LagoonColors.Ink
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showRevokeConsentDialog = false
+                            sessionViewModel.executeMutation(
+                                MutateRequestDto(
+                                    operation = "update_profile",
+                                    expectedVersion = liveState.version,
+                                    aiConsentGranted = false
+                                ),
+                                "Izin ${AppConfig.CLOUD_AI_LABEL} dicabut."
+                            ) { res ->
+                                if (res.isSuccess) sessionViewModel.updateLocalConsent(false)
+                            }
+                        }
+                    ) {
+                        Text("Cabut izin", color = LagoonColors.DangerText, style = MaterialTheme.typography.labelLarge)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRevokeConsentDialog = false }) {
+                        Text(stringResource(R.string.action_cancel), color = LagoonColors.Muted, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            )
+        }
+
+        // Gerbang Persetujuan sesi (strictly 2 tombol: Izinkan / Batal).
         if (agentState.pendingConsentDraft != null) {
             ConsentGateSheet(
                 allowEnabled = !sessionState.isOffline && liveState != null,
@@ -593,7 +991,6 @@ fun LagoonAppShell(
             )
         }
 
-        // Modal tabel rincian Digital Twin.
         val chartForDetails = agentState.activeChart ?: baselineChart
         if (agentState.showChartDetailsSheet && chartForDetails != null) {
             ChartDetailsBottomSheet(
@@ -602,7 +999,6 @@ fun LagoonAppShell(
             )
         }
 
-        // Sheet Tawar balik (mencatat penolakan lalu membuka ulang Consent Gate baru).
         if (agentState.showCounterSheet) {
             CounterProposalSheet(
                 constraintText = agentState.counterConstraintInput,
@@ -612,7 +1008,6 @@ fun LagoonAppShell(
             )
         }
 
-        // Modal konfirmasi persetujuan terpisah (Setujui & simpan).
         val pendingApproval = agentState.pendingApproval
         if (pendingApproval != null) {
             ApproveConfirmationDialog(
@@ -628,7 +1023,6 @@ fun LagoonAppShell(
             )
         }
 
-        // Pemutar storyboard animasi Academy (L02).
         val lessonForPlayer = activeLesson
         if (lessonForPlayer != null) {
             AcademyPlayerSheet(
@@ -637,7 +1031,7 @@ fun LagoonAppShell(
                 onPracticeWithAgent = {
                     activeLesson = null
                     agentViewModel.onComposerTextChange("Bisa belanja Rp200.000 hari ini?")
-                    selectedTab = LagoonTab.AGENT
+                    showToast("Draf dimasukkan ke komposer Agen.")
                 },
                 onDismiss = { activeLesson = null }
             )
@@ -659,7 +1053,9 @@ fun LagoonAppShell(
                         .padding(start = 22.dp, end = 22.dp, bottom = 30.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -675,50 +1071,13 @@ fun LagoonAppShell(
                     }
 
                     when (currentSheet) {
-                        ActiveSheet.PurchaseCheck -> {
-                            var amountInput by remember { mutableStateOf(LagoonSampleData.DEFAULT_CHECK_AMOUNT_RP.toString()) }
-                            var dateInput by remember { mutableStateOf(todayIso) }
-                            var err by remember { mutableStateOf<String?>(null) }
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                OutlinedTextField(
-                                    value = amountInput,
-                                    onValueChange = { amountInput = it.filter(Char::isDigit); err = null },
-                                    label = { Text("Nominal belanja (Rp)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = dateInput,
-                                    onValueChange = { dateInput = it.trim(); err = null },
-                                    label = { Text("Tanggal rencana (YYYY-MM-DD)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                err?.let { LagoonNoticeBanner(it, isDanger = true) }
-                                LagoonPrimaryButton(
-                                    text = stringResource(R.string.action_continue_consent),
-                                    onClick = {
-                                        val amt = amountInput.toLongOrNull()
-                                        val validDate = runCatching { LocalDate.parse(dateInput) }.getOrNull()
-                                        when {
-                                            amt == null || amt <= 0L -> err = "Masukkan nominal lebih dari Rp0."
-                                            validDate == null || validDate.isBefore(today) -> err = "Tanggal minimal hari ini ($todayIso)."
-                                            else -> {
-                                                activeSheet = null
-                                                selectedTab = LagoonTab.AGENT
-                                                agentViewModel.openConsentForPurchaseCheck(amt, dateInput, agentState.horizonDays)
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                        }
-
-                        ActiveSheet.TransactionForm -> TransactionFormSheetContent(
+                        is ActiveSheet.TransactionForm -> TransactionFormSheetContent(
                             expectedVersion = liveState?.version ?: 1,
-                            defaultDate = DateFormatter.toApiDate(selectedDate),
+                            todayIso = todayIso,
+                            defaultDate = currentSheet.existing?.txDate ?: todayIso,
                             isMutating = sessionState.isMutating,
                             isOffline = sessionState.isOffline,
+                            existing = currentSheet.existing,
                             onSubmit = { req, msg ->
                                 sessionViewModel.executeMutation(req, msg) { res ->
                                     if (res.isSuccess) dismissSheetWithFocusRestore()
@@ -726,17 +1085,24 @@ fun LagoonAppShell(
                             }
                         )
 
-                        is ActiveSheet.TransactionDetail -> TransactionDetailSheetContent(
-                            row = currentSheet.row,
-                            expectedVersion = liveState?.version ?: 1,
-                            isMutating = sessionState.isMutating,
-                            isOffline = sessionState.isOffline,
-                            onDelete = { req, msg ->
-                                sessionViewModel.executeMutation(req, msg) { res ->
-                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                        is ActiveSheet.TransactionDetail -> {
+                            val txDto = txDtosById[currentSheet.row.backendId]
+                            TransactionDetailSheetContent(
+                                row = currentSheet.row,
+                                dto = txDto,
+                                expectedVersion = liveState?.version ?: 1,
+                                isMutating = sessionState.isMutating,
+                                isOffline = sessionState.isOffline,
+                                onEditClick = {
+                                    activeSheet = ActiveSheet.TransactionForm(existing = txDto)
+                                },
+                                onDelete = { req, msg ->
+                                    sessionViewModel.executeMutation(req, msg) { res ->
+                                        if (res.isSuccess) dismissSheetWithFocusRestore()
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
 
                         ActiveSheet.FilterSheet -> {
                             Text("Kategori", style = MaterialTheme.typography.titleSmall, color = LagoonColors.Ink)
@@ -767,30 +1133,30 @@ fun LagoonAppShell(
                             LagoonSecondaryButton("Reset filter", onClick = {
                                 selectedTypeFilter = TxTypeFilter.ALL
                                 selectedCategoryFilter = null
+                                notesSearchQuery = ""
                                 dismissSheetWithFocusRestore()
                             })
                         }
 
                         ActiveSheet.DateInfo -> {
                             Text(
-                                "Gunakan panah kiri/kanan pada header Catatan untuk melihat tanggal lain.",
+                                "Daftar catatan menampilkan semua transaksi yang dikelompokkan berdasarkan tanggal.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = LagoonColors.Muted
                             )
                             Spacer(modifier = Modifier.height(16.dp))
-                            LagoonPrimaryButton("Kembali ke hari ini", onClick = {
-                                dayOffset = 0
-                                selectedCategoryFilter = null
-                                dismissSheetWithFocusRestore()
-                            })
+                            LagoonPrimaryButton("Tutup", onClick = ::dismissSheetWithFocusRestore)
                         }
 
-                        ActiveSheet.AgendaForm -> AgendaFormSheetContent(
+                        is ActiveSheet.AgendaForm -> AgendaFormSheetContent(
                             expectedVersion = liveState?.version ?: 1,
-                            defaultKind = "bill",
-                            defaultDate = todayIso,
+                            defaultKind = currentSheet.existing?.kind ?: "bill",
+                            defaultDate = currentSheet.existing?.dueDate
+                                ?: selectedCalendarDate?.let(DateFormatter::toApiDate)
+                                ?: todayIso,
                             isMutating = sessionState.isMutating,
                             isOffline = sessionState.isOffline,
+                            existing = currentSheet.existing,
                             onSubmit = { req, msg ->
                                 sessionViewModel.executeMutation(req, msg) { res ->
                                     if (res.isSuccess) dismissSheetWithFocusRestore()
@@ -800,10 +1166,14 @@ fun LagoonAppShell(
 
                         is ActiveSheet.AgendaDetail -> AgendaDetailSheetContent(
                             event = currentSheet.event,
+                            occurrenceDate = currentSheet.occurrenceDate,
                             expectedVersion = liveState?.version ?: 1,
                             todayIso = todayIso,
                             isMutating = sessionState.isMutating,
                             isOffline = sessionState.isOffline,
+                            onEditClick = {
+                                activeSheet = ActiveSheet.AgendaForm(existing = currentSheet.event)
+                            },
                             onRealize = { req, msg ->
                                 sessionViewModel.executeMutation(req, msg) { res ->
                                     if (res.isSuccess) dismissSheetWithFocusRestore()
@@ -816,10 +1186,23 @@ fun LagoonAppShell(
                             }
                         )
 
-                        ActiveSheet.GoalForm -> AgendaFormSheetContent(
+                        is ActiveSheet.GoalForm -> GoalFormSheetContent(
                             expectedVersion = liveState?.version ?: 1,
-                            defaultKind = "goal",
-                            defaultDate = DateFormatter.toApiDate(today.plusDays(30)),
+                            defaultDate = currentSheet.existing?.dueDate ?: DateFormatter.toApiDate(today.plusDays(30)),
+                            isMutating = sessionState.isMutating,
+                            isOffline = sessionState.isOffline,
+                            existing = currentSheet.existing,
+                            onSubmit = { req, msg ->
+                                sessionViewModel.executeMutation(req, msg) { res ->
+                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                                }
+                            }
+                        )
+
+                        is ActiveSheet.GoalContribute -> GoalContributeSheetContent(
+                            item = currentSheet.item,
+                            expectedVersion = liveState?.version ?: 1,
+                            todayIso = todayIso,
                             isMutating = sessionState.isMutating,
                             isOffline = sessionState.isOffline,
                             onSubmit = { req, msg ->
@@ -829,23 +1212,44 @@ fun LagoonAppShell(
                             }
                         )
 
-                        is ActiveSheet.GoalDetail -> GoalDetailSheetContent(
-                            item = currentSheet.item,
-                            expectedVersion = liveState?.version ?: 1,
-                            todayIso = todayIso,
-                            isMutating = sessionState.isMutating,
-                            isOffline = sessionState.isOffline,
-                            onRealize = { req, msg ->
-                                sessionViewModel.executeMutation(req, msg) { res ->
-                                    if (res.isSuccess) dismissSheetWithFocusRestore()
+                        is ActiveSheet.GoalDetail -> {
+                            val item = currentSheet.item
+                            val goalDto = goalDtosById[item.backendId]
+                            GoalDetailSheetContent(
+                                item = item,
+                                todayIso = todayIso,
+                                expectedVersion = liveState?.version ?: 1,
+                                isMutating = sessionState.isMutating,
+                                isOffline = sessionState.isOffline,
+                                onCheckRealismClick = {
+                                    activeSheet = null
+                                    val ctx = UiContextDto(
+                                        activeTab = "goals",
+                                        selectedDate = todayIso,
+                                        focusedEntityType = "goal",
+                                        focusedEntityId = item.backendId
+                                    )
+                                    openAgentThreadScreen(selectedTab)
+                                    agentViewModel.openConsentForGoalFeasibility(
+                                        goalTitle = item.preview.title,
+                                        goalId = item.backendId,
+                                        liveState = liveState,
+                                        uiContext = ctx
+                                    )
+                                },
+                                onContributeClick = {
+                                    activeSheet = ActiveSheet.GoalContribute(item)
+                                },
+                                onEditClick = {
+                                    activeSheet = ActiveSheet.GoalForm(existing = goalDto)
+                                },
+                                onDelete = { req, msg ->
+                                    sessionViewModel.executeMutation(req, msg) { res ->
+                                        if (res.isSuccess) dismissSheetWithFocusRestore()
+                                    }
                                 }
-                            },
-                            onDelete = { req, msg ->
-                                sessionViewModel.executeMutation(req, msg) { res ->
-                                    if (res.isSuccess) dismissSheetWithFocusRestore()
-                                }
-                            }
-                        )
+                            )
+                        }
 
                         is ActiveSheet.RunHistoryDetail -> RunHistoryDetailSheetContent(
                             isLoading = runDetailLoading,
@@ -855,27 +1259,49 @@ fun LagoonAppShell(
                         )
 
                         ActiveSheet.ProfileEdit -> {
-                            var nameInput by remember { mutableStateOf(profileName) }
+                            var nameInput by remember(displayName) { mutableStateOf(displayName) }
+                            var err by remember { mutableStateOf<String?>(null) }
                             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 ProfileAvatar(size = 80.dp)
                             }
                             Spacer(modifier = Modifier.height(14.dp))
                             OutlinedTextField(
                                 value = nameInput,
-                                onValueChange = { nameInput = it },
-                                label = { Text("Nama tampilan") },
+                                onValueChange = { nameInput = it; err = null },
+                                label = { Text(stringResource(R.string.profile_display_name_label)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            err?.let {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                LagoonNoticeBanner(it, isDanger = true)
+                            }
                             Spacer(modifier = Modifier.height(14.dp))
-                            LagoonPrimaryButton("Simpan perubahan", onClick = {
-                                val trimmed = nameInput.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    profileName = trimmed
-                                    dismissSheetWithFocusRestore()
-                                    showToast("Nama tampilan diperbarui.")
+                            LagoonPrimaryButton(
+                                text = if (sessionState.isMutating) stringResource(R.string.state_loading) else "Simpan perubahan",
+                                enabled = !sessionState.isMutating && !sessionState.isOffline && liveState != null,
+                                onClick = {
+                                    val trimmed = nameInput.trim()
+                                    if (trimmed.isEmpty()) {
+                                        err = "Nama tampilan tidak boleh kosong."
+                                        return@LagoonPrimaryButton
+                                    }
+                                    val st = liveState ?: return@LagoonPrimaryButton
+                                    sessionViewModel.executeMutation(
+                                        MutateRequestDto(
+                                            operation = "update_profile",
+                                            expectedVersion = st.version,
+                                            displayName = trimmed
+                                        ),
+                                        "Nama tampilan diperbarui."
+                                    ) { res ->
+                                        if (res.isSuccess) {
+                                            sessionViewModel.updateDisplayName(trimmed)
+                                            dismissSheetWithFocusRestore()
+                                        }
+                                    }
                                 }
-                            })
+                            )
                         }
 
                         ActiveSheet.CashSettings -> CashSettingsSheetContent(
@@ -898,7 +1324,7 @@ fun LagoonAppShell(
                                         .clickable(role = Role.Button) {
                                             selectedCategoryFilter = if (category == PreviewCategory.PEMASUKAN) null else category
                                             selectedTypeFilter = if (category == PreviewCategory.PEMASUKAN) TxTypeFilter.INCOME else TxTypeFilter.ALL
-                                            dayOffset = 0
+                                            showProfileScreen = false
                                             selectedTab = LagoonTab.NOTES
                                             dismissSheetWithFocusRestore()
                                         }
@@ -928,7 +1354,8 @@ fun LagoonAppShell(
                             liveState = liveState,
                             onOpenAgent = {
                                 dismissSheetWithFocusRestore()
-                                selectedTab = LagoonTab.AGENT
+                                showProfileScreen = false
+                                openAgentThreadScreen(selectedTab)
                             },
                             onDismiss = ::dismissSheetWithFocusRestore
                         )
@@ -940,9 +1367,17 @@ fun LagoonAppShell(
                                         .fillMaxWidth()
                                         .heightIn(min = 52.dp)
                                         .clickable(role = Role.Button) {
-                                            periodDays = days
-                                            dismissSheetWithFocusRestore()
-                                            showToast("Periode acuan diubah ke $days hari.")
+                                            val st = liveState ?: return@clickable
+                                            sessionViewModel.executeMutation(
+                                                MutateRequestDto(
+                                                    operation = "update_profile",
+                                                    expectedVersion = st.version,
+                                                    behaviorPeriodDays = days
+                                                ),
+                                                "Periode acuan diubah ke $days hari."
+                                            ) { res ->
+                                                if (res.isSuccess) dismissSheetWithFocusRestore()
+                                            }
                                         }
                                         .padding(vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -963,7 +1398,13 @@ fun LagoonAppShell(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = LagoonColors.Ink
                                 )
+                                LagoonNoticeBanner(stringResource(R.string.consent_shared_body))
                                 LagoonNoticeBanner(stringResource(R.string.consent_excluded_body))
+                                Text(
+                                    stringResource(R.string.consent_session_note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LagoonColors.Muted
+                                )
                                 LagoonPrimaryButton("Mengerti", onClick = ::dismissSheetWithFocusRestore)
                             }
                         }
@@ -1003,7 +1444,10 @@ private fun RoundAddButton(contentDescription: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Box(
-            modifier = Modifier.size(38.dp).clip(CircleShape).background(LagoonColors.Primary),
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(LagoonColors.Primary),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Outlined.Add, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -1011,85 +1455,16 @@ private fun RoundAddButton(contentDescription: String, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun LiveStateStrip(
-    liveState: StateDto?,
-    riskBadge: com.cashflow.app.core.model.RiskBadgeKind,
-    isLoading: Boolean,
-    errorMessage: String?,
-    onRefresh: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(LagoonColors.CardWhite)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        when {
-            errorMessage != null && liveState == null -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("! $errorMessage", style = MaterialTheme.typography.bodySmall, color = LagoonColors.DangerText, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.action_retry), tint = LagoonColors.Primary)
-                    }
-                }
-            }
-            liveState == null || isLoading -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(color = LagoonColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.state_loading), style = MaterialTheme.typography.bodySmall, color = LagoonColors.Muted)
-                }
-            }
-            else -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "${stringResource(R.string.strip_actual_balance)} · ${DateFormatter.formatDisplay(liveState.today)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = LagoonColors.Muted
-                            )
-                            RiskBadgeChip(kind = riskBadge)
-                        }
-                        Text(RupiahFormatter.format(liveState.actualBalanceRp), style = MaterialTheme.typography.titleLarge, color = LagoonColors.Ink)
-                        Text(
-                            "${stringResource(R.string.strip_reserve)}: ${RupiahFormatter.format(liveState.reserveRp)} · ${stringResource(R.string.state_version_badge, liveState.version)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LagoonColors.Muted
-                        )
-                    }
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.action_retry), tint = LagoonColors.Ink)
-                    }
-                }
-            }
-        }
-    }
-}
-
 private fun activeSheetTitle(sheet: ActiveSheet): String = when (sheet) {
-    ActiveSheet.PurchaseCheck -> "Cek rencana belanja"
-    ActiveSheet.TransactionForm -> "Catat transaksi"
+    is ActiveSheet.TransactionForm -> if (sheet.existing == null) "Catat transaksi" else "Edit transaksi"
     is ActiveSheet.TransactionDetail -> "Detail transaksi"
     ActiveSheet.FilterSheet -> "Filter transaksi"
     ActiveSheet.DateInfo -> "Pilih tanggal"
-    ActiveSheet.AgendaForm -> "Tambah agenda"
+    is ActiveSheet.AgendaForm -> if (sheet.existing == null) "Tambah agenda" else "Edit agenda"
     is ActiveSheet.AgendaDetail -> "Detail agenda"
     is ActiveSheet.GoalDetail -> "Detail target"
-    ActiveSheet.GoalForm -> "Target baru"
+    is ActiveSheet.GoalForm -> if (sheet.existing == null) "Target baru" else "Edit target"
+    is ActiveSheet.GoalContribute -> "Tambah tabungan"
     is ActiveSheet.RunHistoryDetail -> "Riwayat analisis"
     ActiveSheet.ProfileEdit -> "Edit profil"
     ActiveSheet.CashSettings -> "Saldo dan cadangan"
